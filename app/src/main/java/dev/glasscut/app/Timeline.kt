@@ -194,6 +194,18 @@ data class Timeline(
         return copy(clips = clips.toMutableList().apply { add(j, removeAt(i)) })
     }
 
+    fun moveTo(id: Long, index: Int): Timeline {
+        val i = clips.indexOfFirst { it.id == id }
+        return if (i < 0) this else move(id, index.coerceIn(0, clips.lastIndex) - i)
+    }
+
+    /** Moves the ends of a clip by source milliseconds, outwards too while the source lasts. */
+    fun drag(id: Long, startBy: Long, endBy: Long): Timeline = update(id) {
+        val from = (it.startMs + startBy).coerceIn(0, it.endMs - MIN_MS)
+        val to = (it.endMs + endBy).coerceIn(from + MIN_MS, it.sourceDurationMs)
+        it.part(from, to)
+    }
+
     fun update(id: Long, change: (Clip) -> Clip): Timeline =
         copy(clips = clips.map { if (it.id == id) change(it) else it })
 

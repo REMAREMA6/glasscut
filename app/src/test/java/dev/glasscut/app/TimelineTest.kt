@@ -70,4 +70,11 @@ class TimelineTest {
         val levels = List(200) { if (it % 25 < 2) 20000 else 50 }
         assertEquals(listOf(0L, 500L, 1000L, 1500L, 2000L, 2500L, 3000L, 3500L), findBeats(levels, 20))
     }
+
+    @Test fun draggingTrimsAndBringsBack() {
+        val start = Timeline().add("a", 3000)
+        val cut = start.drag(1, 1000, -500)
+        assertEquals(1500L, cut.durationMs)
+        assertEquals(3000L, cut.drag(1, -5000, 5000).durationMs)
+    }
 }

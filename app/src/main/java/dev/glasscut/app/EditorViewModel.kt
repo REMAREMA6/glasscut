@@ -1,12 +1,15 @@
 package dev.glasscut.app
 
 import android.app.Application
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -171,6 +174,65 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (sound == null) message = "This clip has no sound to extract" else {
                 change(timeline.update(clip.id) { it.copy(muted = true) }.copy(music = sound.toString()))
             }
+        }
+    }
+
+    var lastCover: Uri? = null; private set
+    var lastPackage: Uri? = null; private set
+
+    fun moveTo(id: Long, index: Int) = change(timeline.moveTo(id, index))
+    fun drag(id: Long, startBy: Long, endBy: Long) = change(timeline.drag(id, startBy, endBy))
+
+    fun cover() {
+        if (timeline.clips.isEmpty() || busy || exporting) return
+        busy = true
+        saveCover(getApplication(), timeline, playheadMs) { result ->
+            busy = false
+            lastCover = result.getOrNull()
+            message = if (result.isSuccess) "Cover saved to Pictures/GlassCut" else "Cover failed"
+        }
+    }
+
+    /** Puts the project and its media in one file in Downloads, to carry to another phone. */
+    fun packageProject() {
+        if (timeline.clips.isEmpty() || busy) return
+        if (Build.VERSION.SDK_INT < 29) {
+            message = "Project files need Android 10 or newer"
+            return
+        }
+        busy = true
+        val app = getApplication<Application>()
+        val current = timeline
+        background({
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, "GlassCut_${System.currentTimeMillis()}.zip")
+                put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+            }
+            val uri = requireNotNull(app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+            app.contentResolver.openOutputStream(uri).use { Drafts.pack(app, current, requireNotNull(it)) }
+            uri
+        }) { result ->
+            lastPackage = result.getOrNull()
+            message = if (result.isSuccess) "Project saved to Downloads" else "Could not save the project"
+        }
+    }
+
+    fun importProject(uri: Uri) {
+        if (busy) return
+        busy = true
+        val app = getApplication<Application>()
+        background({
+            app.contentResolver.openInputStream(uri).use { Drafts.unpack(app, requireNotNull(it)) }
+        }) { result ->
+            val draft = result.getOrNull()
+            if (draft == null) message = "Could not open that project" else openDraft(draft)
+        }
+    }
+
+    private fun <T> background(work: () -> T, done: (Result<T>) -> Unit) {
+        thread {
+            val result = runCatching(work)
+            Handler(Looper.getMainLooper()).post { busy = false; done(result) }
         }
     }
 

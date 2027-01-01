@@ -3,6 +3,13 @@
 package dev.glasscut.app
 
 import android.content.Intent
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.background
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
@@ -97,6 +104,12 @@ private fun Home(vm: EditorViewModel, pick: () -> Unit) {
                 Icon(Icons.Filled.Add, null)
                 Spacer(Modifier.width(8.dp))
                 Text("New project")
+            }
+            val opener = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+                if (it != null) vm.importProject(it)
+            }
+            TextButton({ opener.launch("application/zip") }, Modifier.testTag("importProject")) {
+                Text("Open project file")
             }
             vm.message?.let { Spacer(Modifier.height(12.dp)); Text(it) }
         }
@@ -254,9 +267,15 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 timeline.clips.forEachIndexed { i, clip ->
-                    ClipTile(clip, clip.id == vm.selectedId, "clip$i", zoom) {
-                        vm.select(clip.id)
-                        player.seekToTimeline(vm.timeline, vm.playheadMs)
+                    key(clip.id) {
+                        ClipTile(
+                            clip, clip.id == vm.selectedId, "clip$i", zoom,
+                            onDrag = { startBy, endBy -> vm.drag(clip.id, startBy, endBy) },
+                            onMove = { by -> vm.moveTo(clip.id, i + by) },
+                        ) {
+                            vm.select(clip.id)
+                            player.seekToTimeline(vm.timeline, vm.playheadMs)
+                        }
                     }
                 }
             }
@@ -397,6 +416,8 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
             Tool("flip", "Flip", Icons.Filled.Flip) { vm.edit { it.copy(flipped = !it.flipped) } }
             Tool("freeze", "Freeze", Icons.Filled.AcUnit, vm::freeze)
             Tool("canvas", "Canvas", Icons.Filled.AspectRatio) { toggle("canvas") }
+            Tool("cover", "Cover", Icons.Filled.Image, vm::cover)
+            Tool("package", "Save project", Icons.Filled.Archive, vm::packageProject)
             Tool("quality", "Quality", Icons.Filled.HighQuality) { toggle("quality") }
             Tool("duplicate", "Copy", Icons.Filled.ContentCopy, vm::duplicate)
             Tool("moveLeft", "Move left", Icons.Filled.SkipPrevious) { vm.move(-1) }
@@ -453,7 +474,15 @@ private fun Tool(tag: String, label: String, icon: ImageVector, onClick: () -> U
 }
 
 @Composable
-private fun ClipTile(clip: Clip, selected: Boolean, tag: String, zoom: Int, onClick: () -> Unit) {
+private fun ClipTile(
+    clip: Clip,
+    selected: Boolean,
+    tag: String,
+    zoom: Int,
+    onDrag: (Long, Long) -> Unit,
+    onMove: (Int) -> Unit,
+    onClick: () -> Unit,
+) {
     val context = LocalContext.current
     val frame by produceState<ImageBitmap?>(null, clip.uri, clip.startMs) {
         value = withContext(Dispatchers.IO) {
@@ -468,9 +497,22 @@ private fun ClipTile(clip: Clip, selected: Boolean, tag: String, zoom: Int, onCl
             }
         }
     }
+    val width = ((clip.durationMs / 40).toInt().coerceIn(56, 240) * zoom).dp
+    val widthPx = with(LocalDensity.current) { width.toPx() }
+    val drag by rememberUpdatedState(onDrag)
+    val move by rememberUpdatedState(onMove)
+    var lifted by remember { mutableStateOf(0f) }
     Box(
         Modifier
-            .width(((clip.durationMs / 40).toInt().coerceIn(56, 240) * zoom).dp)
+            .offset { IntOffset(lifted.roundToInt(), 0) }
+            // Hold a clip, then slide it to a new place.
+            .pointerInput(widthPx) {
+                detectDragGesturesAfterLongPress(
+                    onDragEnd = { val by = (lifted / widthPx).roundToInt(); lifted = 0f; if (by != 0) move(by) },
+                    onDragCancel = { lifted = 0f },
+                ) { change, amount -> change.consume(); lifted += amount.x }
+            }
+            .width(width)
             .height(56.dp)
             .clip(RoundedCornerShape(8.dp))
             .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.Gray, RoundedCornerShape(8.dp))
@@ -478,6 +520,28 @@ private fun ClipTile(clip: Clip, selected: Boolean, tag: String, zoom: Int, onCl
             .testTag(tag),
     ) {
         frame?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (selected) listOf(true, false).forEach { left ->
+            // Pull an edge to trim, or to bring back what was trimmed.
+            val sourcePerPx = (clip.endMs - clip.startMs) / widthPx
+            var pulled by remember { mutableStateOf(0f) }
+            val perPx by rememberUpdatedState(sourcePerPx)
+            Box(
+                Modifier
+                    .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
+                    .width(16.dp).fillMaxHeight()
+                    .background(Color.White.copy(alpha = 0.8f))
+                    .testTag(if (left) "handleLeft" else "handleRight")
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { pulled = 0f },
+                            onDragEnd = {
+                                val by = (pulled * perPx).toLong()
+                                if (left) drag(by, 0) else drag(0, by)
+                            },
+                        ) { change, amount -> change.consume(); pulled += amount }
+                    },
+            )
+        }
         Text(
             "${"%.1f".format(clip.durationMs / 1000f)}s" +
                 if (clip.curve.isNotEmpty()) " curve" else if (clip.speed != 1f) " ${clip.speed}x" else "",
