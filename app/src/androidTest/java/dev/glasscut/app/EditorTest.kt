@@ -11,6 +11,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -65,10 +66,45 @@ class EditorTest {
         File(shots, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
+    private fun exists(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    /** The tool that has to be opened before [tag] can be seen. */
+    private fun parentOf(tag: String): String? = when {
+        tag.startsWith("trim") && tag != "trim" -> "trim"
+        tag.startsWith("speed") && tag != "speed" || tag.startsWith("curve") || tag == "noCurve" -> "speed"
+        tag.startsWith("pitch") -> "voice"
+        tag == "mute" || tag.startsWith("volume") && tag != "volume" -> "volume"
+        tag == "pictureFade" || tag == "soundFade" -> "fade"
+        tag.startsWith("filter-") || tag in listOf("brightness", "contrast", "saturation") -> "filter"
+        tag.startsWith("crop") && tag != "crop" -> "crop"
+        tag in listOf("words", "setText", "textFadeIn") || tag.startsWith("textSize") ||
+            tag.startsWith("place-") || tag.startsWith("color-") -> "text"
+        tag.startsWith("ratio") -> "canvas"
+        tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
+        tag == "package" -> "project"
+        tag in listOf("addMusic", "removeMusic", "beat", "autoBeats") -> "music"
+        tag == "addLayer" || tag == "removeLayer" -> "layers"
+        tag.startsWith("sticker-") || tag.startsWith("mask-") || tag.startsWith("chroma-") -> "layers"
+        tag in listOf("keyframe", "startHere", "endHere") -> "layers"
+        else -> null
+    }
+
+    /** Opens whatever holds [tag]; anything outside a panel needs the panel closed first. */
+    private fun reveal(tag: String) {
+        val parent = parentOf(tag)
+        if (tag == "done" || parent != null && exists(tag)) return
+        if (exists("done")) { ui.onNodeWithTag("done").performClick(); ui.waitForIdle() }
+        parent?.let { tap(it) }
+    }
+
     private fun tap(tag: String) {
+        reveal(tag)
         val node = ui.onNodeWithTag(tag)
         runCatching { node.performScrollTo() }
-        node.performClick()
+        // Things on the timeline may have slid off the screen; press them where they are.
+        if (tag.startsWith("clip") || tag.startsWith("layer") && tag != "layerX" ||
+            tag in listOf("add", "music", "text", "layers", "cover", "muteAll")
+        ) node.performSemanticsAction(SemanticsActions.OnClick) else node.performClick()
         ui.waitForIdle()
     }
 
@@ -114,10 +150,13 @@ class EditorTest {
         tap("mute")
         assertEquals(1, vm.timeline.clips.count { it.muted })
         val before = vm.timeline.clips.map { it.id }
-        tap("moveRight")
-        tap("moveLeft")
-        tap("moveLeft")
-        assertTrue(before != vm.timeline.clips.map { it.id })
+        tap("muteAll")
+        assertTrue(vm.timeline.clips.all { it.muted })
+        tap("muteAll")
+        assertTrue(vm.timeline.clips.none { it.muted })
+        assertEquals(before, vm.timeline.clips.map { it.id })
+        tap("nextCut")
+        tap("prevCut")
         tap("add")
         ui.waitUntil(10_000) { vm.timeline.clips.size == 5 }
         shot("04-added")
@@ -216,7 +255,7 @@ class EditorTest {
     }
 
     private fun exportTo(name: String): File {
-        tap("export")
+        tap("exportGo")
         ui.waitUntil(120_000) { !vm.exporting }
         val uri = requireNotNull(vm.lastExport) { "export failed: ${vm.message}" }
         val copy = File(app.getExternalFilesDir(null), name)
@@ -285,7 +324,7 @@ class EditorTest {
         val inverted = m.at(4000)
         assertTrue("inverted blue should be yellow", Color.red(inverted) > 180 && Color.blue(inverted) < 80)
         tap("filter-none")
-        tap("adjust")
+        reveal("brightness")
         ui.onNodeWithTag("brightness").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
         shot("07-adjust")
         m = Movie(exportTo("bright.mp4"))
@@ -295,7 +334,7 @@ class EditorTest {
     @Test fun textAndFadeShowInTheExport() {
         import()
         tap("text"); type("words", "HELLO"); tap("setText")
-        tap("fade")
+        tap("pictureFade")
         scrub(1500)
         ui.onNodeWithTag("caption").assertExists()
         shot("08-text")
@@ -340,13 +379,13 @@ class EditorTest {
         Intents.intending(hasAction(Intent.ACTION_GET_CONTENT)).respondWith(
             Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(song)))
         )
-        tap("music")
+        tap("addMusic")
         ui.waitUntil(10_000) { vm.timeline.music != null }
         shot("10-music")
         val file = exportTo("music.mp4")
         assertTrue("music missing", loudest(file) > 1000)
         near(6000, Movie(file).durationMs, 300)
-        tap("music")
+        tap("removeMusic")
         assertTrue(vm.timeline.music == null)
     }
 
@@ -417,6 +456,8 @@ class EditorTest {
     }
 
     private fun slide(tag: String, value: Float) {
+        if (tag.startsWith("layer") && !exists(tag)) tap("layers")
+        if (tag.startsWith("crop")) reveal(tag)
         val node = ui.onNodeWithTag(tag)
         runCatching { node.performScrollTo() }
         node.performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
@@ -485,7 +526,7 @@ class EditorTest {
         var file = exportTo("fps-source.mp4")
         val all = frameCount(file)
         assertTrue("60 fps source kept, got $all frames", all in 165..185)
-        tap("quality"); tap("fps30")
+        tap("fps30")
         shot("17-quality")
         val half = frameCount(exportTo("fps30.mp4"))
         assertTrue("30 fps, got $half frames", half in 80..100)
@@ -499,7 +540,7 @@ class EditorTest {
     @Test fun projectsAreSavedAndReopen() {
         File(app.filesDir, "drafts").deleteRecursively()
         import()
-        tap("clip0"); tap("flip"); tap("fade")
+        tap("clip0"); tap("flip"); tap("pictureFade")
         val edited = vm.timeline
         assertEquals(edited, Drafts.list(app).single().timeline)
         tap("home")
@@ -600,7 +641,7 @@ class EditorTest {
 
     @Test fun beatsAndTimelineZoom() {
         import()
-        scrub(1000); tap("beats"); tap("beat")
+        scrub(1000); tap("beat")
         assertEquals(listOf(1000L), vm.timeline.beats)
         tap("beat")
         assertTrue(vm.timeline.beats.isEmpty())
@@ -609,7 +650,7 @@ class EditorTest {
         Intents.intending(hasAction(Intent.ACTION_GET_CONTENT)).respondWith(
             Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(click)))
         )
-        tap("music")
+        tap("addMusic")
         ui.waitUntil(10_000) { vm.timeline.music != null }
         tap("autoBeats")
         ui.waitUntil(30_000) { !vm.busy && vm.timeline.beats.isNotEmpty() }
@@ -617,15 +658,21 @@ class EditorTest {
         assertEquals("beats: $beats", 8, beats.size)
         beats.forEachIndexed { i, at -> near(500L * i, at, 80) }
         shot("21-beats")
-        scrub(1000); tap("forward")
-        assertEquals(1050L, vm.playheadMs)
-        tap("back"); tap("back")
-        assertEquals(950L, vm.playheadMs)
+        tap("done")
         fun width() = ui.onNodeWithTag("clip0").fetchSemanticsNode().size.width
         val narrow = width()
-        repeat(4) { tap("zoomTimeline") }
-        near(narrow * 30L, width().toLong(), 40)
-        shot("22-timeline-30x")
+        ui.onNodeWithTag("scrub").performTouchInput {
+            val step = Offset(width / 10f, 0f)
+            pinch(center - step, center - step * 4f, center + step, center + step * 4f)
+        }
+        ui.waitForIdle()
+        assertTrue("pinch did not zoom: $narrow to ${width()}", width() > narrow * 2)
+        shot("22-timeline-zoomed")
+        // Sliding the timeline moves through the video.
+        scrub(3000)
+        ui.onNodeWithTag("scrub").performTouchInput { swipe(center, center.copy(x = center.x + width / 4f), 500) }
+        ui.waitForIdle()
+        assertTrue("sliding did not go back: ${vm.playheadMs}", vm.playheadMs < 2900)
     }
 
     @Test fun dragToTrimAndReorder() {
@@ -647,7 +694,7 @@ class EditorTest {
         ui.onNodeWithTag("clip0").performTouchInput {
             down(center)
             advanceEventTime(1200)
-            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(tile / 10 * 1.2f, 0f)) }
+            repeat(10) { moveBy(Offset(tile / 10 * 1.2f, 0f)) }
             up()
         }
         ui.waitForIdle()
@@ -697,6 +744,7 @@ class EditorTest {
     @Test fun photoLayerMaskChromaOpacityAndTime() {
         import()
         only(0)
+        scrub(0)
         tap("layers")
         addLayerFrom("green.png")
         slide("layerScale", 0.5f)
@@ -730,6 +778,7 @@ class EditorTest {
     @Test fun videoLayerStickerAndKeyframes() {
         import()
         only(0)
+        scrub(0)
         tap("layers")
         addLayerFrom("blue.mp4")
         var m = Movie(exportTo("pip.mp4"))

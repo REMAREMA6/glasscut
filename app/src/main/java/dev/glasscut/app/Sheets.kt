@@ -1,0 +1,245 @@
+package dev.glasscut.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** The bottom toolbar for the selected clip, in VN's order. Only tools that work are shown. */
+@Composable
+fun Toolbar(vm: EditorViewModel, open: (String) -> Unit) {
+    val clip = vm.selected
+    Row(Modifier.fillMaxWidth().glass(12).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+        Tool("filter", "Filter", Icons.Filled.FilterVintage) { open("filter") }
+        Tool("trim", "Trim", Icons.Filled.Code) { open("trim") }
+        Tool("split", "Split", Icons.Filled.ContentCut, vm::split)
+        Tool("delete", "Delete", Icons.Filled.Delete, vm::delete)
+        Divider()
+        Tool("speed", "Speed", Icons.Filled.Speed) { open("speed") }
+        Tool("volume", "Volume", Icons.AutoMirrored.Filled.VolumeUp) { open("volume") }
+        Tool("fade", "Fade", Icons.Filled.GraphicEq) { open("fade") }
+        Tool("crop", "Crop", Icons.Filled.Crop) { open("crop") }
+        Tool("rotate", "Rotate", Icons.Filled.Rotate90DegreesCw) { vm.edit { it.copy(rotation = (it.rotation + 270) % 360) } }
+        Tool("flip", "Mirror", Icons.Filled.Flip) { vm.edit { it.copy(flipped = !it.flipped) } }
+        Divider()
+        Tool("zoom", if (clip?.zoom == true) "No zoom" else "Zoom", Icons.Filled.ZoomIn) { vm.edit { it.copy(zoom = !it.zoom) } }
+        Tool("extract", "Extract Audio", Icons.Filled.Audiotrack, vm::extractSound)
+        Tool("voice", "Voice Effect", Icons.Filled.RecordVoiceOver) { open("voice") }
+        Divider()
+        Tool("freeze", "Freeze", Icons.Filled.AcUnit, vm::freeze)
+        Tool("saveFrame", "Save Frame", Icons.Filled.Image, vm::cover)
+        Tool("duplicate", "Duplicate", Icons.Filled.ContentCopy, vm::duplicate)
+    }
+}
+
+@Composable
+private fun Divider() = Box(Modifier.width(1.dp).height(32.dp).background(Color(0xFF555555)))
+
+@Composable
+private fun Tool(tag: String, label: String, icon: ImageVector, onClick: () -> Unit) {
+    Column(
+        Modifier.testTag(tag).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+            .width(76.dp).padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, null)
+        Spacer(Modifier.height(4.dp))
+        Text(label, fontSize = 11.sp, maxLines = 1)
+    }
+}
+
+private val TITLES = mapOf(
+    "filter" to "Filter", "trim" to "Trim", "speed" to "Speed", "volume" to "Volume", "fade" to "Fade",
+    "crop" to "Crop", "voice" to "Voice Effect", "text" to "Text", "music" to "Music", "layers" to "Insert",
+    "canvas" to "Video Settings", "export" to "Export", "project" to "Project",
+)
+
+/** VN's pull-up panel: a title, a tick to close, and the controls. */
+@Composable
+fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: () -> Unit, close: () -> Unit) {
+    val clip = vm.selected
+    Column(
+        modifier.fillMaxWidth()
+            .background(Color(0xF2161616), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .clickable(interactionSource = null, indication = null) {}
+            .padding(bottom = 8.dp),
+    ) {
+        Box(Modifier.fillMaxWidth().height(44.dp)) {
+            Text(TITLES[name] ?: name, Modifier.align(Alignment.Center), fontWeight = FontWeight.Bold)
+            IconButton(close, Modifier.align(Alignment.CenterEnd).testTag("done")) { Icon(Icons.Filled.Check, "Done") }
+        }
+        when (name) {
+            "canvas" -> Panel {
+                listOf("original", "9:16", "1:1", "16:9").forEach { r ->
+                    Chip("ratio$r", if (r == "original") "Original" else r, vm.timeline.ratio == r) { vm.setRatio(r) }
+                }
+            }
+            "project" -> Panel {
+                Chip("package", "Save project file", false) { vm.packageProject(); close() }
+            }
+            "export" -> {
+                Panel {
+                    listOf(0 to "Source size", 480 to "480p", 720 to "720p", 1080 to "1080p", 2160 to "4K")
+                        .forEach { (size, label) ->
+                            Chip("size$size", label, vm.timeline.resolution == size) { vm.setResolution(size) }
+                        }
+                }
+                Panel {
+                    listOf(0 to "Source fps", 24 to "24", 30 to "30", 60 to "60").forEach { (fps, label) ->
+                        Chip("fps$fps", label, vm.timeline.fps == fps) { vm.setFps(fps) }
+                    }
+                }
+                Panel {
+                    listOf(0f to "Auto", 0.5f to "0.5 Mbps", 8f to "8 Mbps", 20f to "20 Mbps").forEach { (rate, label) ->
+                        Chip("rate$rate", label, vm.timeline.bitrateMbps == rate) { vm.setBitrate(rate) }
+                    }
+                }
+                Button(
+                    onClick = { close(); vm.exportVideo() },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("exportGo"),
+                    enabled = vm.timeline.clips.isNotEmpty() && !vm.exporting,
+                ) { Text("Export") }
+            }
+            "music" -> Panel {
+                if (vm.timeline.music == null) Chip("addMusic", "Add music", false, musicPicker)
+                else Chip("removeMusic", "Remove music", false) { vm.setMusic(null) }
+                Chip("beat", "Mark beat here", false) { vm.toggleBeat() }
+                if (vm.timeline.music != null) Chip("autoBeats", "Auto Beats", false) { vm.findMusicBeats() }
+            }
+            "layers" -> LayerPanel(vm)
+        }
+        if (clip != null) when (name) {
+            "trim" -> Panel {
+                Chip("trimStart", "Cut left of playhead", false) { vm.trimStart() }
+                Chip("trimEnd", "Cut right of playhead", false) { vm.trimEnd() }
+            }
+            "speed" -> {
+                Panel {
+                    listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f).forEach { s ->
+                        Chip("speed$s", "${s}x", clip.speed == s) { vm.setSpeed(s) }
+                    }
+                }
+                Column(Modifier.heightIn(max = 170.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                    Text("Curve", fontSize = 12.sp)
+                    val points = clip.curve.ifEmpty { List(5) { clip.speed } }
+                    points.forEachIndexed { i, value ->
+                        Adjust("curve$i", "Point ${i + 1}", value, 0.25f..4f) { v ->
+                            vm.edit { it.copy(curve = points.toMutableList().apply { set(i, v) }) }
+                        }
+                    }
+                    TextButton({ vm.edit { it.copy(curve = emptyList()) } }, Modifier.testTag("noCurve")) { Text("Remove curve") }
+                }
+            }
+            "voice" -> Panel {
+                listOf(0.7f to "Deep", 1f to "Normal", 1.5f to "High").forEach { (pitch, label) ->
+                    Chip("pitch$pitch", label, clip.pitch == pitch) { vm.edit { it.copy(pitch = pitch) } }
+                }
+            }
+            "volume" -> Panel {
+                Chip("mute", if (clip.muted) "Unmute" else "Mute", clip.muted) { vm.toggleMute() }
+                listOf(0, 25, 50, 100, 200).forEach { v ->
+                    Chip("volume$v", "$v%", clip.volume == v / 100f) { vm.edit { it.copy(volume = v / 100f) } }
+                }
+            }
+            "fade" -> Panel {
+                Chip("pictureFade", "Picture fade", clip.fade) { vm.edit { it.copy(fade = !it.fade) } }
+                Chip("soundFade", "Sound fade", clip.soundFade) { vm.edit { it.copy(soundFade = !it.soundFade) } }
+            }
+            "filter" -> {
+                Panel {
+                    listOf("none" to "None", "mono" to "Mono", "warm" to "Warm", "cool" to "Cool", "invert" to "Invert")
+                        .forEach { (key, label) ->
+                            Chip("filter-$key", label, clip.filter == key) { vm.edit { it.copy(filter = key) } }
+                        }
+                }
+                Column(Modifier.padding(horizontal = 12.dp)) {
+                    Adjust("brightness", "Light", clip.brightness) { v -> vm.edit { it.copy(brightness = v) } }
+                    Adjust("contrast", "Contrast", clip.contrast) { v -> vm.edit { it.copy(contrast = v) } }
+                    Adjust("saturation", "Colour", clip.saturation) { v -> vm.edit { it.copy(saturation = v) } }
+                }
+            }
+            "crop" -> Column(Modifier.padding(horizontal = 12.dp)) {
+                Adjust("cropLeft", "Left", clip.cropLeft, 0f..0.45f) { v -> vm.edit { it.copy(cropLeft = v) } }
+                Adjust("cropRight", "Right", clip.cropRight, 0f..0.45f) { v -> vm.edit { it.copy(cropRight = v) } }
+                Adjust("cropTop", "Top", clip.cropTop, 0f..0.45f) { v -> vm.edit { it.copy(cropTop = v) } }
+                Adjust("cropBottom", "Bottom", clip.cropBottom, 0f..0.45f) { v -> vm.edit { it.copy(cropBottom = v) } }
+            }
+            "text" -> Column {
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    var words by remember(clip.id, clip.text) { mutableStateOf(clip.text) }
+                    val focus = LocalFocusManager.current
+                    OutlinedTextField(words, { words = it }, Modifier.weight(1f).testTag("words"), singleLine = true)
+                    TextButton({ focus.clearFocus(); vm.edit { it.copy(text = words) } }, Modifier.testTag("setText")) { Text("Apply") }
+                }
+                Panel {
+                    listOf("Small", "Medium", "Large").forEachIndexed { i, label ->
+                        Chip("textSize$i", label, clip.textSize == i) { vm.edit { it.copy(textSize = i) } }
+                    }
+                    listOf("top" to "Top", "middle" to "Middle", "bottom" to "Bottom").forEach { (key, label) ->
+                        Chip("place-$key", label, clip.textPlace == key) { vm.edit { it.copy(textPlace = key) } }
+                    }
+                    listOf("white" to "White", "black" to "Black", "yellow" to "Yellow", "red" to "Red").forEach { (key, label) ->
+                        Chip("color-$key", label, clip.textColor == key) { vm.edit { it.copy(textColor = key) } }
+                    }
+                    Chip("textFadeIn", "Fade in", clip.textFadeIn) { vm.edit { it.copy(textFadeIn = !it.textFadeIn) } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Panel(content: @Composable RowScope.() -> Unit) = Row(
+    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+    Arrangement.spacedBy(6.dp),
+    content = content,
+)
+
+@Composable
+private fun Chip(tag: String, label: String, selected: Boolean, onClick: () -> Unit) =
+    FilterChip(selected, onClick, { Text(label) }, Modifier.testTag(tag))
+
+/** A -1..1 slider that applies when the finger lifts, so one drag is one undo step. */
+@Composable
+private fun Adjust(
+    tag: String,
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float> = -0.8f..0.8f,
+    onChange: (Float) -> Unit,
+) {
+    var shown by remember(value) { mutableStateOf(value) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(70.dp), fontSize = 12.sp)
+        Slider(
+            value = shown,
+            onValueChange = { shown = it },
+            onValueChangeFinished = { onChange(shown) },
+            valueRange = range,
+            modifier = Modifier.height(32.dp).testTag(tag).semantics {
+                setProgress { shown = it; onChange(it); true }
+            },
+        )
+    }
+}
+

@@ -61,7 +61,7 @@ fun LayerPreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
 
 /** One row per layer under the main track, drawn to time. */
 @Composable
-fun LayerTracks(vm: EditorViewModel) {
+fun LayerTracks(vm: EditorViewModel, onPick: () -> Unit) {
     val total = vm.timeline.durationMs.coerceAtLeast(1).toFloat()
     Column(Modifier.heightIn(max = 66.dp).verticalScroll(rememberScrollState())) {
         vm.timeline.layers.forEachIndexed { i, layer ->
@@ -74,7 +74,7 @@ fun LayerTracks(vm: EditorViewModel) {
                         .height(20.dp)
                         .background(Color(if (chosen) 0x88FFFFFF else 0x33FFFFFF), RoundedCornerShape(6.dp))
                         .border(1.dp, Color.Gray, RoundedCornerShape(6.dp))
-                        .clickable { vm.layerId = layer.id }
+                        .clickable { vm.layerId = layer.id; onPick() }
                         .testTag("layer$i"),
                     contentAlignment = Alignment.CenterStart,
                 ) {

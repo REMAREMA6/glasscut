@@ -325,6 +325,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun toggleMute() = onSelected { t, id -> t.update(id) { it.copy(muted = !it.muted) } }
+    /** The speaker before the timeline: silences every clip, or brings them all back. */
+    fun muteAll() {
+        val mute = !timeline.clips.all { it.muted }
+        change(timeline.copy(clips = timeline.clips.map { it.copy(muted = mute) }))
+    }
     fun undo() { history = history.undo(); settle(); save() }
     fun redo() { history = history.redo(); settle(); save() }
 
