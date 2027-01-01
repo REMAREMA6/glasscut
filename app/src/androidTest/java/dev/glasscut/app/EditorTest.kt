@@ -628,6 +628,61 @@ class EditorTest {
         shot("22-timeline-30x")
     }
 
+    @Test fun dragToTrimAndReorder() {
+        import()
+        tap("clip0")
+        val width = ui.onNodeWithTag("clip0").fetchSemanticsNode().size.width.toFloat()
+        ui.onNodeWithTag("handleRight", useUnmergedTree = true)
+            .performTouchInput { swipe(center, center.copy(x = center.x - width / 3), 600) }
+        ui.waitForIdle()
+        near(2000, lengths()[0], 350)
+        val trimmed = lengths()[0]
+        ui.onNodeWithTag("handleLeft", useUnmergedTree = true)
+            .performTouchInput { swipe(center, center.copy(x = center.x + width / 4), 600) }
+        ui.waitForIdle()
+        assertTrue("left edge did not trim: ${lengths()}", lengths()[0] < trimmed - 200)
+        assertEquals(2, vm.timeline.clips.size)
+        val first = vm.timeline.clips[0].id
+        val tile = ui.onNodeWithTag("clip0").fetchSemanticsNode().size.width.toFloat()
+        ui.onNodeWithTag("clip0").performTouchInput {
+            down(center)
+            advanceEventTime(1200)
+            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(tile / 10 * 1.2f, 0f)) }
+            up()
+        }
+        ui.waitForIdle()
+        shot("23-dragged")
+        assertEquals("clip did not move", first, vm.timeline.clips[1].id)
+    }
+
+    @Test fun coverPictureHasTheEdits() {
+        load("halves.mp4")
+        tap("flip"); tap("cover")
+        ui.waitUntil(60_000) { !vm.busy }
+        val uri = requireNotNull(vm.lastCover) { "no cover: ${vm.message}" }
+        val picture = app.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+        assertTrue(Color.red(picture.getPixel(picture.width / 4, picture.height / 2)) < 60)
+        assertTrue(Color.red(picture.getPixel(picture.width * 3 / 4, picture.height / 2)) > 190)
+    }
+
+    @Test fun projectFileOpensWithoutTheOriginals() {
+        import()
+        tap("clip0"); tap("flip")
+        val before = vm.timeline
+        tap("package")
+        ui.waitUntil(60_000) { !vm.busy }
+        val zip = requireNotNull(vm.lastPackage) { "not saved: ${vm.message}" }
+        tap("home")
+        File(app.filesDir, "drafts").deleteRecursively()
+        listOf("red.mp4", "blue.mp4").forEach { assertTrue(File(app.cacheDir, it).delete()) }
+        Intents.intending(hasAction(Intent.ACTION_GET_CONTENT))
+            .respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(zip)))
+        tap("importProject")
+        ui.waitUntil(60_000) { vm.timeline.clips.size == 2 }
+        assertEquals(before.clips.map { it.copy(uri = "") }, vm.timeline.clips.map { it.copy(uri = "") })
+        near(6000, Movie(exportTo("moved.mp4")).durationMs, 300)
+    }
+
     @Test fun mutedClipsExportSilent() {
         import()
         val loud = loudest(exportTo("loud.mp4"))

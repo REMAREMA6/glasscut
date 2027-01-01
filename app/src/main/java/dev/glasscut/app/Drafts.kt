@@ -1,9 +1,15 @@
 package dev.glasscut.app
 
 import android.content.Context
+import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
 /** A saved project: one small JSON file, rewritten after every edit. */
 data class Draft(val id: String, val savedAt: Long, val timeline: Timeline)
@@ -30,6 +36,51 @@ object Drafts {
                     Draft(f.nameWithoutExtension, f.lastModified(), fromJson(JSONObject(f.readText())))
                 }.getOrNull()
             }
+
+    /** Writes one file holding the project and every video and sound it uses. */
+    fun pack(context: Context, timeline: Timeline, out: OutputStream) {
+        val names = LinkedHashMap<String, String>()
+        (timeline.clips.map { it.uri } + listOfNotNull(timeline.music)).forEach {
+            names.getOrPut(it) { "media_${names.size}" }
+        }
+        val portable = timeline.copy(
+            clips = timeline.clips.map { it.copy(uri = names.getValue(it.uri)) },
+            music = timeline.music?.let { names.getValue(it) },
+        )
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("project.json"))
+            zip.write(toJson(portable).toString().toByteArray())
+            names.forEach { (uri, name) ->
+                zip.putNextEntry(ZipEntry(name))
+                requireNotNull(context.contentResolver.openInputStream(Uri.parse(uri))).use { it.copyTo(zip) }
+            }
+        }
+    }
+
+    /** Reads a file made by [pack] into a new draft. */
+    fun unpack(context: Context, input: InputStream): Draft {
+        val id = "project_${System.currentTimeMillis()}"
+        val media = File(context.filesDir, "media_$id").apply { mkdirs() }
+        var json: String? = null
+        ZipInputStream(input).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                if (entry.name == "project.json") json = zip.readBytes().decodeToString()
+                // Only the names pack() writes, so a crafted file cannot write elsewhere.
+                else if (entry.name.matches(Regex("media_\\d+"))) {
+                    File(media, entry.name).outputStream().use { zip.copyTo(it) }
+                }
+            }
+        }
+        val portable = fromJson(JSONObject(requireNotNull(json) { "Not a GlassCut project" }))
+        fun local(name: String) = Uri.fromFile(File(media, name).also { require(it.exists()) }).toString()
+        val timeline = portable.copy(
+            clips = portable.clips.map { it.copy(uri = local(it.uri)) },
+            music = portable.music?.let(::local),
+        )
+        save(context, id, timeline)
+        return Draft(id, System.currentTimeMillis(), timeline)
+    }
 
     private fun toJson(t: Timeline) = JSONObject()
         .put("nextId", t.nextId).put("ratio", t.ratio).put("resolution", t.resolution)

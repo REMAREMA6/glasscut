@@ -4,6 +4,7 @@ package dev.glasscut.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -65,7 +66,12 @@ private fun gain(level: Float): AudioProcessor = ChannelMixingAudioProcessor().a
 }
 
 /** Renders the timeline to an MP4. Must be called on the main thread. */
-fun export(context: Context, timeline: Timeline, onDone: (Result<Uri>) -> Unit) {
+fun export(
+    context: Context,
+    timeline: Timeline,
+    keep: (Context, File) -> Uri = ::saveToGallery,
+    onDone: (Result<Uri>) -> Unit,
+) {
     val first = timeline.clips.first()
     var source = displaySize(context, first.uri)
     if (first.rotation % 180 != 0) source = source.second to source.first
@@ -117,7 +123,7 @@ fun export(context: Context, timeline: Timeline, onDone: (Result<Uri>) -> Unit) 
     builder
         .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                onDone(runCatching { saveToGallery(context, out) })
+                onDone(runCatching { keep(context, out) })
             }
 
             override fun onError(
@@ -254,4 +260,40 @@ fun soundLevels(context: Context, uri: String, windowMs: Long): List<Int> {
         source.release()
     }
     return peaks
+}
+
+/** Saves the picture at [positionMs], with the clip's edits, as a JPEG in Pictures. */
+fun saveCover(context: Context, timeline: Timeline, positionMs: Long, onDone: (Result<Uri>) -> Unit) {
+    val i = timeline.indexAt(positionMs)
+    val clip = timeline.clips[i]
+    val at = clip.sourceAt(positionMs - timeline.startOf(i))
+        .coerceIn(clip.startMs, (clip.endMs - Timeline.MIN_MS).coerceAtLeast(clip.startMs))
+    // Render that one moment through the same pipeline as the video.
+    val still = clip.copy(
+        startMs = at, endMs = at + Timeline.MIN_MS, curve = emptyList(), speed = 1f,
+        fade = false, soundFade = false, zoom = false, textFadeIn = false,
+    )
+    export(context, timeline.copy(clips = listOf(still), music = null, fps = 0), ::saveFrame, onDone)
+}
+
+private fun saveFrame(context: Context, video: File): Uri {
+    val r = MediaMetadataRetriever()
+    val frame = try {
+        r.setDataSource(video.path)
+        requireNotNull(r.getFrameAtTime(0))
+    } finally {
+        r.release()
+        video.delete()
+    }
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, "GlassCut_cover_${System.currentTimeMillis()}.jpg")
+        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+        if (Build.VERSION.SDK_INT >= 29) {
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/GlassCut")
+        }
+    }
+    val resolver = context.contentResolver
+    val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+    resolver.openOutputStream(uri).use { frame.compress(Bitmap.CompressFormat.JPEG, 95, requireNotNull(it)) }
+    return uri
 }
