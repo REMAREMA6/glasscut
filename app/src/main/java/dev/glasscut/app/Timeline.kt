@@ -228,6 +228,30 @@ data class Timeline(
     companion object { const val MIN_MS = 100L }
 }
 
+/**
+ * Cuts videos to the beats of a song: one piece per beat, taking the videos in turn and carrying on
+ * through each one. [sources] are (uri, length). Stops when no video has enough left.
+ */
+fun beatCut(sources: List<Pair<String, Long>>, beats: List<Long>, songMs: Long, music: String): Timeline {
+    val cuts = mutableListOf(0L)
+    (beats + songMs).forEach { if (it <= songMs && it - cuts.last() >= Timeline.MIN_MS) cuts += it }
+    val used = LongArray(sources.size)
+    val clips = mutableListOf<Clip>()
+    var turn = 0
+    for ((from, to) in cuts.zipWithNext()) {
+        val length = to - from
+        val pick = sources.indices.map { (turn + it) % sources.size }
+            .firstOrNull { sources[it].second - used[it] >= length } ?: break
+        val (uri, total) = sources[pick]
+        // Muted, so the song is what is heard.
+        clips += Clip(clips.size + 1L, uri, total, used[pick], used[pick] + length, muted = true)
+        used[pick] += length
+        turn = pick + 1
+    }
+    val end = clips.sumOf { it.durationMs }
+    return Timeline(clips, clips.size + 1L, music = music, beats = beats.filter { it < end })
+}
+
 const val FADE_MS = 500L
 
 /** Finds sudden jumps in loudness. [levels] holds one peak per [windowMs]. */

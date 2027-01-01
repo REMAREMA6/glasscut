@@ -119,6 +119,51 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Starts a new project with [videos] cut to the beats of [music]. */
+    fun beatsClips(videos: List<Uri>, music: Uri) {
+        if (busy || videos.isEmpty()) return
+        busy = true
+        message = null
+        (videos + music).forEach(::keepAccess)
+        val app = getApplication<Application>()
+        background({
+            val beats = findBeats(soundLevels(app, music.toString(), 20), 20)
+            require(beats.isNotEmpty()) { "No beats" }
+            val sources = videos.map { it.toString() to durationOf(it) }
+            beatCut(sources, beats, durationOf(music), music.toString()).also { require(it.clips.isNotEmpty()) }
+        }) { result ->
+            val built = result.getOrNull()
+            if (built == null) message = "Could not cut to that song: no clear beat, or the videos are too short"
+            else {
+                val id = "project_${System.currentTimeMillis()}"
+                Drafts.save(app, id, built)
+                openDraft(Draft(id, System.currentTimeMillis(), built))
+            }
+        }
+    }
+
+    /** Saves the picture at [atMs] of a video as it is. */
+    fun captureFrame(video: Uri, atMs: Long) {
+        if (busy) return
+        busy = true
+        val app = getApplication<Application>()
+        background({
+            val r = MediaMetadataRetriever()
+            val frame = try {
+                r.setDataSource(app, video)
+                requireNotNull(r.getFrameAtTime(atMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST))
+            } finally {
+                r.release()
+            }
+            savePicture(app, frame)
+        }) { result ->
+            lastCover = result.getOrNull()
+            message = if (result.isSuccess) "Frame saved to Pictures/GlassCut" else "Could not save the frame"
+        }
+    }
+
+    fun clearMessage() { message = null }
+
     fun setMusic(uri: Uri?) {
         uri?.let { keepAccess(it) }
         change(timeline.copy(music = uri?.toString()))
