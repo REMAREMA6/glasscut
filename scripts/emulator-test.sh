@@ -6,5 +6,4 @@ adb shell am instrument -w dev.glasscut.app.test/androidx.test.runner.AndroidJUn
 mkdir -p evidence
 adb pull /sdcard/Android/data/dev.glasscut.app/files evidence || true
 cp instrument.log evidence/
-adb logcat -d -s Drag > evidence/drag.log || true
 grep -q '^OK (' instrument.log

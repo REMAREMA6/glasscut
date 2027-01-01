@@ -636,10 +636,11 @@ class EditorTest {
             .performTouchInput { swipe(center, center.copy(x = center.x - width / 3), 600) }
         ui.waitForIdle()
         near(2000, lengths()[0], 350)
+        val trimmed = lengths()[0]
         ui.onNodeWithTag("handleLeft", useUnmergedTree = true)
             .performTouchInput { swipe(center, center.copy(x = center.x + width / 4), 600) }
         ui.waitForIdle()
-        assertTrue("left edge did not trim: ${lengths()}", lengths()[0] < 1800)
+        assertTrue("left edge did not trim: ${lengths()}", lengths()[0] < trimmed - 200)
         assertEquals(2, vm.timeline.clips.size)
         val first = vm.timeline.clips[0].id
         val tile = ui.onNodeWithTag("clip0").fetchSemanticsNode().size.width.toFloat()
