@@ -13,7 +13,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -34,18 +33,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.effect.Presentation
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -103,7 +100,7 @@ private fun Home(vm: EditorViewModel, pick: () -> Unit) {
 @Composable
 private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
     val context = LocalContext.current
-    val player = remember { ExoPlayer.Builder(context).build().apply { setVideoEffects(emptyList()) } }
+    val player = remember { ExoPlayer.Builder(context).build() }
     val song = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE } }
     val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
         if (it != null) vm.setMusic(it)
@@ -167,16 +164,8 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
                 enabled = timeline.clips.isNotEmpty() && !vm.exporting,
             ) { Text("Export") }
         }
-        Box(Modifier.fillMaxWidth().weight(1f).glass().padding(8.dp), contentAlignment = Alignment.Center) {
-            AndroidView(
-                factory = { PlayerView(it).apply { useController = false; this.player = player } },
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
-            )
-            val dark = timeline.fadeAt(vm.playheadMs)
-            if (dark > 0f) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = dark)))
-            timeline.clips.getOrNull(timeline.indexAt(vm.playheadMs))?.text?.takeIf { it.isNotBlank() }?.let {
-                Text(it, Modifier.testTag("caption"), fontSize = 28.sp)
-            }
+        Box(Modifier.fillMaxWidth().weight(1f).glass().padding(8.dp)) {
+            Preview(player, timeline, vm.playheadMs, Modifier.fillMaxSize())
         }
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("busy"))
         vm.message?.let { message ->
@@ -260,8 +249,9 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
             }
             "text" -> Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 var words by remember(clip.id, clip.text) { mutableStateOf(clip.text) }
+                val focus = LocalFocusManager.current
                 OutlinedTextField(words, { words = it }, Modifier.weight(1f).testTag("words"), singleLine = true)
-                TextButton({ vm.edit { it.copy(text = words) } }, Modifier.testTag("setText")) { Text("Apply") }
+                TextButton({ focus.clearFocus(); vm.edit { it.copy(text = words) } }, Modifier.testTag("setText")) { Text("Apply") }
             }
             "canvas" -> Column {
                 Panel {
@@ -386,10 +376,6 @@ private fun ExoPlayer.matchClip(timeline: Timeline, index: Int) {
     val clip = timeline.clips.getOrNull(index) ?: return
     setPlaybackSpeed(clip.speed)
     volume = if (clip.muted) 0f else clip.volume.coerceAtMost(1f)
-    val canvas = aspectOf(timeline.ratio)
-        ?.let { listOf(Presentation.createForAspectRatio(it, Presentation.LAYOUT_SCALE_TO_FIT)) }
-        .orEmpty()
-    setVideoEffects(clip.lookEffects() + canvas)
 }
 
 private fun ExoPlayer.seekToTimeline(timeline: Timeline, positionMs: Long) {

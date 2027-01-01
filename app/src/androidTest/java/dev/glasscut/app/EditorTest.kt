@@ -323,6 +323,49 @@ class EditorTest {
         Intents.intended(hasAction(Intent.ACTION_CHOOSER))
     }
 
+    /** Colour of the preview as it is on the screen, at fractions of the canvas. */
+    private fun onScreen(x: Float = 0.5f, y: Float = 0.5f): Int {
+        ui.waitForIdle()
+        Thread.sleep(1200)
+        val box = ui.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow
+        val screen = instrumentation.uiAutomation.takeScreenshot()
+        return screen.getPixel((box.left + box.width * x).toInt(), (box.top + box.height * y).toInt())
+    }
+
+    private fun isColour(pixel: Int, r: Boolean, g: Boolean, b: Boolean) {
+        val seen = "saw ${Color.red(pixel)},${Color.green(pixel)},${Color.blue(pixel)}"
+        listOf(Color.red(pixel) to r, Color.green(pixel) to g, Color.blue(pixel) to b).forEach { (value, on) ->
+            assertTrue(seen, if (on) value > 170 else value < 90)
+        }
+    }
+
+    @Test fun previewShowsWhatWillExport() {
+        import()
+        scrub(1500); isColour(onScreen(), true, false, false)
+        tap("filter"); tap("filter-invert"); isColour(onScreen(), false, true, true)
+        shot("12-preview-invert")
+        tap("filter-mono")
+        val grey = onScreen()
+        assertTrue("preview not grey", kotlin.math.abs(Color.red(grey) - Color.blue(grey)) < 20)
+        tap("filter-none"); isColour(onScreen(), true, false, false)
+        scrub(4500); isColour(onScreen(), false, false, true)
+        addFiles("halves.mp4")
+        tap("add")
+        ui.waitUntil(20_000) { vm.timeline.clips.size == 3 }
+        tap("clip2")
+        isColour(onScreen(0.25f), true, true, true); isColour(onScreen(0.75f), false, false, false)
+        tap("flip")
+        isColour(onScreen(0.25f), false, false, false); isColour(onScreen(0.75f), true, true, true)
+        tap("flip"); tap("rotate")
+        isColour(onScreen(0.5f, 0.3f), true, true, true); isColour(onScreen(0.5f, 0.7f), false, false, false)
+        shot("13-preview-rotate")
+        tap("rotate"); tap("rotate"); tap("rotate")
+        tap("canvas"); tap("ratio9:16")
+        isColour(onScreen(0.25f, 0.5f), true, true, true); isColour(onScreen(0.75f, 0.5f), false, false, false)
+        isColour(onScreen(0.25f, 0.1f), false, false, false)
+        shot("14-preview-9x16")
+    }
+
     @Test fun mutedClipsExportSilent() {
         import()
         val loud = loudest(exportTo("loud.mp4"))
