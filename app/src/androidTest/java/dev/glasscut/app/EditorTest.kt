@@ -178,8 +178,12 @@ class EditorTest {
     private class Movie(file: File) {
         private val r = MediaMetadataRetriever().apply { setDataSource(file.path) }
         private fun number(key: Int) = r.extractMetadata(key)!!.toInt()
-        val width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
-        val height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+        /* Size as a player shows it: portrait files are stored sideways with a rotation tag. */
+        private val turned = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0
+        private val stored = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH) to
+            number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+        val width = if (turned) stored.second else stored.first
+        val height = if (turned) stored.first else stored.second
         val durationMs = number(MediaMetadataRetriever.METADATA_KEY_DURATION).toLong()
         fun frame(ms: Long): Bitmap = r.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST)!!
         /** Colour at a point given as fractions of the frame. */
