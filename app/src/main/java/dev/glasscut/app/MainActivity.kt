@@ -533,9 +533,11 @@ private fun ClipTile(
                     .testTag(if (left) "handleLeft" else "handleRight")
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures(
-                            onDragStart = { pulled = 0f },
+                            onDragStart = { pulled = 0f; android.util.Log.d("Drag", "start left=$left at=$it width=$widthPx") },
+                            onDragCancel = { android.util.Log.d("Drag", "cancel left=$left") },
                             onDragEnd = {
                                 val by = (pulled * perPx).toLong()
+                                android.util.Log.d("Drag", "end left=$left pulled=$pulled perPx=$perPx by=$by")
                                 if (left) drag(by, 0) else drag(0, by)
                             },
                         ) { change, amount -> change.consume(); pulled += amount }
