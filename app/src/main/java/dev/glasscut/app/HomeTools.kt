@@ -108,7 +108,7 @@ fun FrameCapture(vm: EditorViewModel, video: Uri, close: () -> Unit) {
             Text("Frame Capture", Modifier.align(Alignment.Center), fontWeight = FontWeight.Bold)
         }
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-            frame?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            frame?.let { Image(it, null, Modifier.fillMaxSize().testTag("capturePicture"), contentScale = ContentScale.Fit) }
         }
         Text("%.2f / %.2f".format(at / 1000f, length / 1000f), fontSize = 12.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -713,7 +713,20 @@ class EditorTest {
         tap("frameCapture")
         ui.onNodeWithTag("captureSlider").performSemanticsAction(SemanticsActions.SetProgress) { it(2000f) }
         ui.waitForIdle()
+        // The picture on screen has to be the moment that will be saved.
+        var seen = 0
+        runCatching {
+            ui.waitUntil(20_000) {
+                if (ui.onAllNodesWithTag("capturePicture").fetchSemanticsNodes().isEmpty()) return@waitUntil false
+                val box = ui.onNodeWithTag("capturePicture").fetchSemanticsNode()
+                val screen = instrumentation.uiAutomation.takeScreenshot()
+                val inWindow = box.boundsInWindow.center
+                seen = screen.getPixel(inWindow.x.toInt(), inWindow.y.toInt())
+                Color.blue(seen) > 180 && Color.red(seen) < 80
+            }
+        }
         shot("29-frame-capture")
+        assertTrue("preview does not show the moment: ${Integer.toHexString(seen)}", Color.blue(seen) > 180 && Color.red(seen) < 80)
         ui.onNodeWithTag("captureSave").performClick()
         ui.waitUntil(30_000) { !vm.busy && vm.lastCover != null }
         val picture = app.contentResolver.openInputStream(vm.lastCover!!)!!

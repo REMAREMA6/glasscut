@@ -274,7 +274,7 @@ private fun ClipTile(
                 contentAlignment = Alignment.Center,
             ) { Text(if (left) "\u2039" else "\u203A", color = Color.Black) }
         }
-        Text(
+        if (width >= 48.dp) Text(
             "${"%.2f".format(clip.durationMs / 1000f)}s" +
                 if (clip.curve.isNotEmpty()) " curve" else if (clip.speed != 1f) " ${clip.speed}x" else "",
             Modifier.align(Alignment.BottomStart).padding(start = if (selected) 18.dp else 4.dp, bottom = 3.dp)
