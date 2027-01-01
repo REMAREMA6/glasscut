@@ -224,10 +224,37 @@ private fun saveToGallery(context: Context, file: File): Uri {
 
 /** Loudness of a sound file, one peak per [windowMs]. Slow: call off the main thread. */
 fun soundLevels(context: Context, uri: String, windowMs: Long): List<Int> {
+    val peaks = mutableListOf<Int>()
+    var seen = 0L
+    val found = decodeSound(context, uri) { samples, rate, channels, _ ->
+        val slice = rate * windowMs / 1000 * channels
+        while (samples.hasRemaining()) {
+            if (seen % slice == 0L) peaks += 0
+            peaks[peaks.lastIndex] = maxOf(peaks.last(), kotlin.math.abs(samples.get().toInt()))
+            seen++
+        }
+    }
+    require(found) { "No sound" }
+    return peaks
+}
+
+/**
+ * Hands the raw samples of [uri]'s sound to [take], a buffer at a time, with the sample rate, channel
+ * count and the buffer's start time. False if there is no sound track. Call off the main thread.
+ */
+fun decodeSound(
+    context: Context,
+    uri: String,
+    take: (java.nio.ShortBuffer, Int, Int, Long) -> Unit,
+): Boolean {
     val source = MediaExtractor()
     source.setDataSource(context, Uri.parse(uri), null)
-    val track = (0 until source.trackCount).first {
+    val track = (0 until source.trackCount).firstOrNull {
         source.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/")
+    }
+    if (track == null) {
+        source.release()
+        return false
     }
     val format = source.getTrackFormat(track)
     source.selectTrack(track)
@@ -235,8 +262,6 @@ fun soundLevels(context: Context, uri: String, windowMs: Long): List<Int> {
     codec.configure(format, null, null, 0)
     codec.start()
     val info = MediaCodec.BufferInfo()
-    val peaks = mutableListOf<Int>()
-    var seen = 0L
     var fed = false
     var done = false
     try {
@@ -257,14 +282,12 @@ fun soundLevels(context: Context, uri: String, windowMs: Long): List<Int> {
             val o = codec.dequeueOutputBuffer(info, 10_000)
             if (o >= 0) {
                 val out = codec.outputFormat
-                val slice = out.getInteger(MediaFormat.KEY_SAMPLE_RATE) * windowMs / 1000 *
-                    out.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                val samples = codec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
-                while (samples.hasRemaining()) {
-                    if (seen % slice == 0L) peaks += 0
-                    peaks[peaks.lastIndex] = maxOf(peaks.last(), kotlin.math.abs(samples.get().toInt()))
-                    seen++
-                }
+                take(
+                    codec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder()).asShortBuffer(),
+                    out.getInteger(MediaFormat.KEY_SAMPLE_RATE),
+                    out.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
+                    info.presentationTimeUs,
+                )
                 codec.releaseOutputBuffer(o, false)
                 done = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
             }
@@ -273,7 +296,7 @@ fun soundLevels(context: Context, uri: String, windowMs: Long): List<Int> {
         codec.release()
         source.release()
     }
-    return peaks
+    return true
 }
 
 /** Saves the picture at [positionMs], with the clip's edits, as a JPEG in Pictures. */

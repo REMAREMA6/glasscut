@@ -670,6 +670,24 @@ class EditorTest {
         return (1 until middle.size).count { middle[it - 1] < 0 && middle[it] >= 0 }
     }
 
+    @Test fun reverseTurnsAClipBackwards() {
+        load("twotone.mp4")
+        val before = vm.timeline.clips.single().uri
+        tap("reverse")
+        ui.waitUntil(90_000) { !vm.busy && vm.timeline.clips.single().uri != before }
+        near(3000, vm.timeline.durationMs, 200)
+        shot("26-reversed")
+        val out = exportTo("reversed.mp4")
+        val m = Movie(out)
+        assertTrue("should start blue", Color.blue(m.at(500)) > 180 && Color.red(m.at(500)) < 80)
+        assertTrue("should end red", Color.red(m.at(2500)) > 180 && Color.blue(m.at(2500)) < 80)
+        val loud = soundLevels(app, Uri.fromFile(out).toString(), 100)
+        assertTrue("sound should be silent first: $loud", loud.subList(2, 12).max() < 2000)
+        assertTrue("sound should come last: $loud", loud.subList(18, 28).min() > 10000)
+        tap("undo")
+        assertEquals(before, vm.timeline.clips.single().uri)
+    }
+
     @Test fun voiceAndSpeedCurve() {
         import()
         only(0)

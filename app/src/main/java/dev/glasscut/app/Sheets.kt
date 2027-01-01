@@ -48,6 +48,7 @@ fun Toolbar(vm: EditorViewModel, open: (String) -> Unit) {
         Tool("extract", "Extract Audio", Icons.Filled.Audiotrack, vm::extractSound)
         Tool("voice", "Voice Effect", Icons.Filled.RecordVoiceOver) { open("voice") }
         Divider()
+        Tool("reverse", "Reverse", Icons.Filled.FastRewind, vm::reverse)
         Tool("freeze", "Freeze", Icons.Filled.AcUnit, vm::freeze)
         Tool("saveFrame", "Save Frame", Icons.Filled.Image, vm::cover)
         Tool("duplicate", "Duplicate", Icons.Filled.ContentCopy, vm::duplicate)
