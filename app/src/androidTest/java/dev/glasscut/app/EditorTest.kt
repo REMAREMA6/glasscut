@@ -118,6 +118,7 @@ class EditorTest {
         tag in listOf("words", "setText", "textFadeIn") || tag.startsWith("textSize") ||
             tag.startsWith("place-") || tag.startsWith("color-") -> "text"
         tag.startsWith("ratio") -> "canvas"
+        tag.startsWith("tr-") -> "cut1"
         tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
         tag == "package" -> "project"
         tag in listOf("addMusic", "removeMusic", "beat", "autoBeats") -> "music"
