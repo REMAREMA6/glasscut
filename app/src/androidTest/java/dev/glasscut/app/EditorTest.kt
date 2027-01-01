@@ -58,6 +58,14 @@ class EditorTest {
                     log("recomposer pending=${it.hasPendingWork} changes=${it.changeCount}")
                 }
                 android.os.Looper.getMainLooper().dump(android.util.LogPrinter(android.util.Log.ERROR, "HANG"), "q ")
+                log("clock ${ui.mainClock.currentTime}")
+                fun views(view: android.view.View) {
+                    if (view is androidx.compose.ui.platform.ViewRootForTest) {
+                        log("root pendingMeasure=${view.hasPendingMeasureOrLayout} layoutRequested=${view.isLayoutRequested} dirty=${view.isDirty}")
+                    }
+                    if (view is android.view.ViewGroup) for (i in 0 until view.childCount) views(view.getChildAt(i))
+                }
+                views(ui.activity.window.decorView)
                 Thread.sleep(3_000)
             }
             val bitmap = instrumentation.uiAutomation.takeScreenshot()
