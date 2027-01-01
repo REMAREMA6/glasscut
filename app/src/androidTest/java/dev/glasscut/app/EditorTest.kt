@@ -55,7 +55,7 @@ class EditorTest {
             repeat(3) {
                 queue.forEach { log("resource ${it.name} idle=${it.isIdleNow}") }
                 androidx.compose.runtime.Recomposer.runningRecomposers.value.forEach {
-                    log("recomposer ${it.state.value} pending=${it.hasPendingWork} changes=${it.changeCount}")
+                    log("recomposer pending=${it.hasPendingWork} changes=${it.changeCount}")
                 }
                 android.os.Looper.getMainLooper().dump(android.util.LogPrinter(android.util.Log.ERROR, "HANG"), "q ")
                 Thread.sleep(3_000)
