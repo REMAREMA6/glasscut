@@ -512,6 +512,117 @@ class EditorTest {
         assertTrue(Drafts.list(app).isEmpty())
     }
 
+    /** Times per second the sound wave crosses zero upwards, i.e. its pitch in Hz for a pure tone. */
+    private fun pitchOf(file: File): Int {
+        val source = MediaExtractor().apply { setDataSource(file.path) }
+        val track = (0 until source.trackCount).first {
+            source.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/")
+        }
+        val format = source.getTrackFormat(track)
+        source.selectTrack(track)
+        val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+        codec.configure(format, null, null, 0)
+        codec.start()
+        val info = MediaCodec.BufferInfo()
+        val left = mutableListOf<Short>()
+        var fed = false
+        var done = false
+        while (!done) {
+            if (!fed) {
+                val i = codec.dequeueInputBuffer(10_000)
+                if (i >= 0) {
+                    val size = source.readSampleData(codec.getInputBuffer(i)!!, 0)
+                    if (size < 0) {
+                        codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        fed = true
+                    } else {
+                        codec.queueInputBuffer(i, 0, size, source.sampleTime, 0)
+                        source.advance()
+                    }
+                }
+            }
+            val o = codec.dequeueOutputBuffer(info, 10_000)
+            if (o >= 0) {
+                val channels = codec.outputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                val samples = codec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
+                var n = 0
+                while (samples.hasRemaining()) { val v = samples.get(); if (n++ % channels == 0) left += v }
+                codec.releaseOutputBuffer(o, false)
+                done = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+            }
+        }
+        val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        codec.release()
+        source.release()
+        val middle = left.subList(rate / 2, rate * 3 / 2)
+        return (1 until middle.size).count { middle[it - 1] < 0 && middle[it] >= 0 }
+    }
+
+    @Test fun voiceAndSpeedCurve() {
+        import()
+        only(0)
+        val normal = pitchOf(exportTo("voice-normal.mp4"))
+        near(440, normal.toLong(), 25)
+        tap("voice"); tap("pitch1.5")
+        val high = pitchOf(exportTo("voice-high.mp4"))
+        near(660, high.toLong(), 45)
+        tap("pitch1.0"); tap("curve")
+        slide("curve2", 4f); slide("curve3", 4f); slide("curve4", 4f)
+        assertTrue(vm.timeline.durationMs < 2200)
+        shot("19-curve")
+        val m = Movie(exportTo("curve.mp4"))
+        near(vm.timeline.durationMs, m.durationMs, 200)
+        tap("noCurve")
+        near(3000, vm.timeline.durationMs)
+    }
+
+    @Test fun textStyleAndAnimation() {
+        import()
+        only(1)
+        tap("text"); type("words", "HELLO"); tap("setText")
+        tap("textSize2"); tap("place-top"); tap("color-yellow"); tap("textFadeIn")
+        scrub(2000)
+        shot("20-text-style")
+        val m = Movie(exportTo("styled.mp4"))
+        fun yellow(ms: Long, fromY: Float, toY: Float): Int {
+            val f = m.frame(ms)
+            var n = 0
+            for (x in 0 until f.width step 2) for (y in (f.height * fromY).toInt() until (f.height * toY).toInt() step 2) {
+                val p = f.getPixel(x, y)
+                if (Color.red(p) > 180 && Color.green(p) > 180 && Color.blue(p) < 100) n++
+            }
+            return n
+        }
+        assertTrue("no yellow text at the top", yellow(2000, 0f, 0.4f) > 100)
+        assertEquals("text outside the top", 0, yellow(2000, 0.5f, 1f))
+        assertEquals("text should not be visible yet", 0, yellow(0, 0f, 1f))
+    }
+
+    @Test fun beatsAndTimelineZoom() {
+        import()
+        scrub(1000); tap("beats"); tap("beat")
+        assertEquals(listOf(1000L), vm.timeline.beats)
+        tap("beat")
+        assertTrue(vm.timeline.beats.isEmpty())
+        addFiles("click.m4a")
+        tap("music")
+        tap("autoBeats")
+        ui.waitUntil(30_000) { !vm.busy && vm.timeline.beats.isNotEmpty() }
+        val beats = vm.timeline.beats
+        assertEquals("beats: $beats", 8, beats.size)
+        beats.forEachIndexed { i, at -> near(500L * i, at, 80) }
+        shot("21-beats")
+        scrub(1000); tap("forward")
+        assertEquals(1050L, vm.playheadMs)
+        tap("back"); tap("back")
+        assertEquals(950L, vm.playheadMs)
+        fun width() = ui.onNodeWithTag("clip0").fetchSemanticsNode().size.width
+        val narrow = width()
+        repeat(4) { tap("zoomTimeline") }
+        near(narrow * 30L, width().toLong(), 40)
+        shot("22-timeline-30x")
+    }
+
     @Test fun mutedClipsExportSilent() {
         import()
         val loud = loudest(exportTo("loud.mp4"))

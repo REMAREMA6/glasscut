@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -117,8 +118,16 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
             }
             val dark = timeline.fadeAt(playheadMs)
             if (dark > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dark)))
-            clip?.text?.takeIf { it.isNotBlank() }?.let {
-                Text(it, Modifier.testTag("caption"), color = Color.White, fontSize = with(density) { (canvas.second / 8).toSp() })
+            if (clip != null && clip.text.isNotBlank()) {
+                val local = playheadMs - timeline.startOf(index)
+                Text(
+                    clip.text,
+                    Modifier.testTag("caption")
+                        .offset(y = canvas.second * (-textHeight(clip.textPlace) / 2f))
+                        .alpha(if (clip.textFadeIn) (local / (2f * FADE_MS)).coerceIn(0f, 1f) else 1f),
+                    color = Color(textColour(clip.textColor)),
+                    fontSize = with(density) { (canvas.second * textScale(clip.textSize)).toSp() },
+                )
             }
         }
     }

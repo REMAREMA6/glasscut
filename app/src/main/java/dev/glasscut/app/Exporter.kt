@@ -5,6 +5,9 @@ package dev.glasscut.app
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -29,6 +32,7 @@ import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import java.io.File
+import java.nio.ByteOrder
 
 fun Clip.toMediaItem(): MediaItem = MediaItem.Builder()
     .setUri(Uri.parse(uri))
@@ -68,23 +72,29 @@ fun export(context: Context, timeline: Timeline, onDone: (Result<Uri>) -> Unit) 
     source = (source.first * (1f - first.cropLeft - first.cropRight)).toInt() to
         (source.second * (1f - first.cropTop - first.cropBottom)).toInt()
     val (width, height) = outputSize(source.first, source.second, timeline.ratio, timeline.resolution)
-    val items = timeline.clips.map { clip ->
-        val audio = mutableListOf<AudioProcessor>()
-        val video = mutableListOf<Effect>()
-        if (timeline.fps > 0) video += FrameDropEffect.createDefaultFrameDropEffect(timeline.fps.toFloat())
-        if (clip.speed != 1f) {
-            audio += SonicAudioProcessor().apply { setSpeed(clip.speed) }
-            video += SpeedChangeEffect(clip.speed)
+    // A speed curve becomes several short items, each at one speed.
+    val items = timeline.clips.flatMap { clip ->
+        var offset = 0L
+        clip.segments().map { segment ->
+            val audio = mutableListOf<AudioProcessor>()
+            val video = mutableListOf<Effect>()
+            if (timeline.fps > 0) video += FrameDropEffect.createDefaultFrameDropEffect(timeline.fps.toFloat())
+            if (segment.speed != 1f) video += SpeedChangeEffect(segment.speed)
+            if (segment.speed != 1f || clip.pitch != 1f) {
+                audio += SonicAudioProcessor().apply { setSpeed(segment.speed); setPitch(clip.pitch) }
+            }
+            val level = if (clip.muted) 0f else clip.volume
+            if (level != 1f) audio += gain(level)
+            if (clip.soundFade) audio += SoundFade(clip.durationMs, offset)
+            video += clip.lookEffects()
+            if (clip.zoom) video += Zoom(clip.durationMs, offset)
+            video += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
+            if (clip.text.isNotBlank()) video += textEffect(clip, height, offset)
+            if (clip.fade) video += Fade(clip.durationMs, offset)
+            offset += segment.durationMs
+            val part = clip.copy(startMs = segment.startMs, endMs = segment.endMs)
+            EditedMediaItem.Builder(part.toMediaItem()).setEffects(Effects(audio, video)).build()
         }
-        val level = if (clip.muted) 0f else clip.volume
-        if (level != 1f) audio += gain(level)
-        if (clip.soundFade) audio += SoundFade(clip.durationMs)
-        video += clip.lookEffects()
-        if (clip.zoom) video += Zoom(clip.durationMs)
-        video += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
-        if (clip.text.isNotBlank()) video += textEffect(clip.text, height)
-        if (clip.fade) video += Fade(clip.durationMs)
-        EditedMediaItem.Builder(clip.toMediaItem()).setEffects(Effects(audio, video)).build()
     }
     val sequences = mutableListOf(EditedMediaItemSequence(items))
     timeline.music?.let {
@@ -190,4 +200,58 @@ private fun saveToGallery(context: Context, file: File): Uri {
     }
     file.delete()
     return uri
+}
+
+/** Loudness of a sound file, one peak per [windowMs]. Slow: call off the main thread. */
+fun soundLevels(context: Context, uri: String, windowMs: Long): List<Int> {
+    val source = MediaExtractor()
+    source.setDataSource(context, Uri.parse(uri), null)
+    val track = (0 until source.trackCount).first {
+        source.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/")
+    }
+    val format = source.getTrackFormat(track)
+    source.selectTrack(track)
+    val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+    codec.configure(format, null, null, 0)
+    codec.start()
+    val info = MediaCodec.BufferInfo()
+    val peaks = mutableListOf<Int>()
+    var seen = 0L
+    var fed = false
+    var done = false
+    try {
+        while (!done) {
+            if (!fed) {
+                val i = codec.dequeueInputBuffer(10_000)
+                if (i >= 0) {
+                    val size = source.readSampleData(codec.getInputBuffer(i)!!, 0)
+                    if (size < 0) {
+                        codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        fed = true
+                    } else {
+                        codec.queueInputBuffer(i, 0, size, source.sampleTime, 0)
+                        source.advance()
+                    }
+                }
+            }
+            val o = codec.dequeueOutputBuffer(info, 10_000)
+            if (o >= 0) {
+                val out = codec.outputFormat
+                val slice = out.getInteger(MediaFormat.KEY_SAMPLE_RATE) * windowMs / 1000 *
+                    out.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                val samples = codec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
+                while (samples.hasRemaining()) {
+                    if (seen % slice == 0L) peaks += 0
+                    peaks[peaks.lastIndex] = maxOf(peaks.last(), kotlin.math.abs(samples.get().toInt()))
+                    seen++
+                }
+                codec.releaseOutputBuffer(o, false)
+                done = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+            }
+        }
+    } finally {
+        codec.release()
+        source.release()
+    }
+    return peaks
 }

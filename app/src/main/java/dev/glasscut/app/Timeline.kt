@@ -25,9 +25,78 @@ data class Clip(
     val cropBottom: Float = 0f,
     val zoom: Boolean = false,
     val soundFade: Boolean = false,
+    /** Voice pitch: 1 unchanged, below deeper, above higher. */
+    val pitch: Float = 1f,
+    /** Speed at evenly spaced points along the clip; empty means the single [speed]. */
+    val curve: List<Float> = emptyList(),
+    val textSize: Int = 1,
+    val textPlace: String = "middle",
+    val textColor: String = "white",
+    val textFadeIn: Boolean = false,
 ) {
+    /** Stretches of the source that each play at one speed. */
+    fun segments(): List<Segment> {
+        if (curve.size < 2) return listOf(Segment(startMs, endMs, speed))
+        val length = endMs - startMs
+        return List(STEPS) { i ->
+            Segment(
+                startMs + length * i / STEPS,
+                startMs + length * (i + 1) / STEPS,
+                curveAt(curve, (i + 0.5f) / STEPS),
+            )
+        }
+    }
+
     /** How long the clip lasts on the timeline, after speed. */
+    val durationMs: Long get() = segments().sumOf { it.durationMs }
+
+    /** Source time shown [localMs] after the clip begins on the timeline. */
+    fun sourceAt(localMs: Long): Long {
+        var left = localMs
+        for (s in segments()) {
+            if (left < s.durationMs) return s.startMs + (left * s.speed).toLong()
+            left -= s.durationMs
+        }
+        return endMs
+    }
+
+    /** The reverse of [sourceAt]. */
+    fun localAt(sourceMs: Long): Long {
+        var before = 0L
+        for (s in segments()) {
+            if (sourceMs < s.endMs) return before + ((sourceMs - s.startMs) / s.speed).toLong()
+            before += s.durationMs
+        }
+        return before
+    }
+
+    fun speedAt(sourceMs: Long): Float = segments().let { all ->
+        (all.firstOrNull { sourceMs < it.endMs } ?: all.last()).speed
+    }
+
+    /** The same clip cut to [from]..[to], keeping the shape of its speed curve over that part. */
+    fun part(from: Long, to: Long): Clip {
+        if (curve.size < 2) return copy(startMs = from, endMs = to)
+        val length = (endMs - startMs).toFloat()
+        val points = List(curve.size) { i ->
+            val at = from + (to - from) * i / (curve.size - 1)
+            curveAt(curve, (at - startMs) / length)
+        }
+        return copy(startMs = from, endMs = to, curve = points)
+    }
+
+    companion object { const val STEPS = 8 }
+}
+
+data class Segment(val startMs: Long, val endMs: Long, val speed: Float) {
     val durationMs: Long get() = ((endMs - startMs) / speed).toLong()
+}
+
+/** Straight-line speed between points; [at] runs from 0 to 1. */
+fun curveAt(points: List<Float>, at: Float): Float {
+    val x = at.coerceIn(0f, 1f) * (points.size - 1)
+    val i = x.toInt().coerceAtMost(points.size - 2)
+    return points[i] + (points[i + 1] - points[i]) * (x - i)
 }
 
 /** Immutable edit model, so undo and redo are just a list of past timelines. */
@@ -42,6 +111,8 @@ data class Timeline(
     /** Export frame rate and video bitrate; 0 leaves them to the source and encoder. */
     val fps: Int = 0,
     val bitrateMbps: Float = 0f,
+    /** Marked beats, in timeline milliseconds, in order. */
+    val beats: List<Long> = emptyList(),
 ) {
     val durationMs: Long get() = clips.sumOf { it.durationMs }
 
@@ -77,7 +148,7 @@ data class Timeline(
 
     private fun sourceTimeAt(index: Int, positionMs: Long): Long {
         val clip = clips[index]
-        return clip.startMs + ((positionMs - startOf(index)) * clip.speed).toLong()
+        return clip.sourceAt(positionMs - startOf(index))
     }
 
     private fun canCut(clip: Clip, sourceMs: Long) =
@@ -89,15 +160,15 @@ data class Timeline(
         val clip = clips[i]
         val at = sourceTimeAt(i, positionMs)
         if (!canCut(clip, at)) return this
-        val parts = listOf(clip.copy(endMs = at), clip.copy(id = nextId, startMs = at))
+        val parts = listOf(clip.part(clip.startMs, at), clip.part(at, clip.endMs).copy(id = nextId))
         return copy(clips = clips.take(i) + parts + clips.drop(i + 1), nextId = nextId + 1)
     }
 
     /** Drops what is before the playhead in the clip under it. */
-    fun trimStart(positionMs: Long): Timeline = trim(positionMs) { c, at -> c.copy(startMs = at) }
+    fun trimStart(positionMs: Long): Timeline = trim(positionMs) { c, at -> c.part(at, c.endMs) }
 
     /** Drops what is after the playhead in the clip under it. */
-    fun trimEnd(positionMs: Long): Timeline = trim(positionMs) { c, at -> c.copy(endMs = at) }
+    fun trimEnd(positionMs: Long): Timeline = trim(positionMs) { c, at -> c.part(c.startMs, at) }
 
     private fun trim(positionMs: Long, change: (Clip, Long) -> Clip): Timeline {
         val i = indexAt(positionMs)
@@ -126,10 +197,32 @@ data class Timeline(
     fun update(id: Long, change: (Clip) -> Clip): Timeline =
         copy(clips = clips.map { if (it.id == id) change(it) else it })
 
+    /** Adds a beat at [positionMs], or removes the one already there. */
+    fun toggleBeat(positionMs: Long): Timeline {
+        val near = beats.filter { kotlin.math.abs(it - positionMs) < 100 }
+        return copy(beats = if (near.isEmpty()) (beats + positionMs).sorted() else beats - near.toSet())
+    }
+
     companion object { const val MIN_MS = 100L }
 }
 
 const val FADE_MS = 500L
+
+/** Finds sudden jumps in loudness. [levels] holds one peak per [windowMs]. */
+fun findBeats(levels: List<Int>, windowMs: Long): List<Long> {
+    val beats = mutableListOf<Long>()
+    val span = (1000 / windowMs).toInt()
+    levels.forEachIndexed { i, level ->
+        val before = levels.subList((i - span).coerceAtLeast(0), i)
+        val usual = if (before.isEmpty()) 0.0 else before.average()
+        val rising = i == 0 || level > levels[i - 1] * 1.3
+        val at = i * windowMs
+        if (level > 2000 && level > usual * 1.5 && rising && (beats.isEmpty() || at - beats.last() >= 250)) {
+            beats += at
+        }
+    }
+    return beats
+}
 
 fun fadeDarkness(localMs: Long, durationMs: Long): Float {
     val edge = minOf(localMs, durationMs - localMs)

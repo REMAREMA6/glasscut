@@ -33,7 +33,7 @@ object Drafts {
 
     private fun toJson(t: Timeline) = JSONObject()
         .put("nextId", t.nextId).put("ratio", t.ratio).put("resolution", t.resolution)
-        .put("music", t.music ?: "").put("fps", t.fps).put("bitrate", t.bitrateMbps.toDouble())
+        .put("beats", JSONArray(t.beats)).put("music", t.music ?: "").put("fps", t.fps).put("bitrate", t.bitrateMbps.toDouble())
         .put("clips", JSONArray(t.clips.map { c ->
             JSONObject()
                 .put("id", c.id).put("uri", c.uri).put("source", c.sourceDurationMs)
@@ -45,6 +45,9 @@ object Drafts {
                 .put("cropLeft", c.cropLeft.toDouble()).put("cropTop", c.cropTop.toDouble())
                 .put("cropRight", c.cropRight.toDouble()).put("cropBottom", c.cropBottom.toDouble())
                 .put("zoom", c.zoom).put("soundFade", c.soundFade)
+                .put("pitch", c.pitch.toDouble()).put("curve", JSONArray(c.curve.map { it.toDouble() }))
+                .put("textSize", c.textSize).put("textPlace", c.textPlace)
+                .put("textColor", c.textColor).put("textFadeIn", c.textFadeIn)
         }))
 
     private fun JSONObject.float(key: String) = getDouble(key).toFloat()
@@ -60,12 +63,16 @@ object Drafts {
                 c.float("saturation"), c.getInt("rotation"), c.getBoolean("flipped"),
                 c.getBoolean("fade"), c.getString("text"), c.float("cropLeft"), c.float("cropTop"),
                 c.float("cropRight"), c.float("cropBottom"), c.getBoolean("zoom"),
-                c.getBoolean("soundFade"),
+                c.getBoolean("soundFade"), c.optDouble("pitch", 1.0).toFloat(),
+                c.optJSONArray("curve")?.let { a -> List(a.length()) { a.getDouble(it).toFloat() } }.orEmpty(),
+                c.optInt("textSize", 1), c.optString("textPlace", "middle"),
+                c.optString("textColor", "white"), c.optBoolean("textFadeIn"),
             )
         }
         return Timeline(
             clips, o.getLong("nextId"), o.getString("ratio"), o.getInt("resolution"),
             o.getString("music").ifEmpty { null }, o.getInt("fps"), o.float("bitrate"),
+            o.optJSONArray("beats")?.let { a -> List(a.length()) { a.getLong(it) } }.orEmpty(),
         )
     }
 }

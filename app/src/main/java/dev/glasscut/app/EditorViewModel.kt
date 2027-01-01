@@ -5,12 +5,15 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import java.io.File
+import kotlin.concurrent.thread
 
 private const val PHOTO_MS = 3000L
 private const val FREEZE_MS = 1500L
@@ -70,7 +73,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (i < 0 || busy) return
         val clip = timeline.clips[i]
         val app = getApplication<Application>()
-        val sourceMs = clip.startMs + ((playheadMs - timeline.startOf(i)) * clip.speed).toLong()
+        val sourceMs = clip.sourceAt(playheadMs - timeline.startOf(i))
         val r = MediaMetadataRetriever()
         val frame = try {
             r.setDataSource(app, Uri.parse(clip.uri))
@@ -202,7 +205,31 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun delete() = onSelected { t, id -> t.delete(id) }
     fun duplicate() = onSelected { t, id -> t.duplicate(id) }
     fun move(by: Int) = onSelected { t, id -> t.move(id, by) }
-    fun setSpeed(speed: Float) = onSelected { t, id -> t.update(id) { it.copy(speed = speed) } }
+    fun setSpeed(speed: Float) = onSelected { t, id -> t.update(id) { it.copy(speed = speed, curve = emptyList()) } }
+
+    fun toggleBeat() = change(timeline.toggleBeat(playheadMs))
+
+    /** Marks the beats of the music, as far as the video runs. */
+    fun findMusicBeats() {
+        val music = timeline.music
+        if (music == null) {
+            message = "Add music first"
+            return
+        }
+        if (busy) return
+        busy = true
+        val app = getApplication<Application>()
+        thread {
+            val found = runCatching { findBeats(soundLevels(app, music, 20), 20) }
+            Handler(Looper.getMainLooper()).post {
+                busy = false
+                val beats = found.getOrNull()
+                if (beats == null) message = "Could not read the music" else {
+                    change(timeline.copy(beats = beats.filter { it < timeline.durationMs }))
+                }
+            }
+        }
+    }
     fun toggleMute() = onSelected { t, id -> t.update(id) { it.copy(muted = !it.muted) } }
     fun undo() { history = history.undo(); settle(); save() }
     fun redo() { history = history.redo(); settle(); save() }
