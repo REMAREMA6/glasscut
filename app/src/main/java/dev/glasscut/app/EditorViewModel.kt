@@ -117,10 +117,62 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var draftId: String? = null
+    var drafts by mutableStateOf(Drafts.list(app)); private set
+
     private fun change(next: Timeline) {
         history = history.apply(next)
         settle()
+        save()
     }
+
+    private fun save() {
+        if (history.past.isEmpty() && history.future.isEmpty()) return
+        val id = draftId ?: "project_${System.currentTimeMillis()}".also { draftId = it }
+        Drafts.save(getApplication(), id, timeline)
+    }
+
+    fun openDraft(draft: Draft) {
+        draftId = draft.id
+        history = History(draft.timeline)
+        selectedId = null
+        playheadMs = 0
+        message = null
+        settle()
+    }
+
+    fun deleteDraft(id: String) {
+        Drafts.delete(getApplication(), id)
+        drafts = Drafts.list(getApplication())
+    }
+
+    /** Back to the project list; the draft is already on disk. */
+    fun close() {
+        if (busy || exporting) return
+        draftId = null
+        history = History()
+        selectedId = null
+        playheadMs = 0
+        message = null
+        lastExport = null
+        drafts = Drafts.list(getApplication())
+    }
+
+    fun extractSound() {
+        val clip = selected ?: return
+        if (busy) return
+        busy = true
+        extractAudio(getApplication(), clip) { result ->
+            busy = false
+            val sound = result.getOrNull()
+            if (sound == null) message = "This clip has no sound to extract" else {
+                change(timeline.update(clip.id) { it.copy(muted = true) }.copy(music = sound.toString()))
+            }
+        }
+    }
+
+    fun setFps(fps: Int) = change(timeline.copy(fps = fps))
+    fun setBitrate(mbps: Float) = change(timeline.copy(bitrateMbps = mbps))
 
     /** Keeps the selection and playhead valid after any change. */
     private fun settle() {
@@ -152,8 +204,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun move(by: Int) = onSelected { t, id -> t.move(id, by) }
     fun setSpeed(speed: Float) = onSelected { t, id -> t.update(id) { it.copy(speed = speed) } }
     fun toggleMute() = onSelected { t, id -> t.update(id) { it.copy(muted = !it.muted) } }
-    fun undo() { history = history.undo(); settle() }
-    fun redo() { history = history.redo(); settle() }
+    fun undo() { history = history.undo(); settle(); save() }
+    fun redo() { history = history.redo(); settle(); save() }
 
     fun exportVideo() {
         if (timeline.clips.isEmpty() || exporting || busy) return

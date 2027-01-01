@@ -16,15 +16,18 @@ import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import java.io.File
 
 fun Clip.toMediaItem(): MediaItem = MediaItem.Builder()
@@ -62,17 +65,22 @@ fun export(context: Context, timeline: Timeline, onDone: (Result<Uri>) -> Unit) 
     val first = timeline.clips.first()
     var source = displaySize(context, first.uri)
     if (first.rotation % 180 != 0) source = source.second to source.first
+    source = (source.first * (1f - first.cropLeft - first.cropRight)).toInt() to
+        (source.second * (1f - first.cropTop - first.cropBottom)).toInt()
     val (width, height) = outputSize(source.first, source.second, timeline.ratio, timeline.resolution)
     val items = timeline.clips.map { clip ->
         val audio = mutableListOf<AudioProcessor>()
         val video = mutableListOf<Effect>()
+        if (timeline.fps > 0) video += FrameDropEffect.createDefaultFrameDropEffect(timeline.fps.toFloat())
         if (clip.speed != 1f) {
             audio += SonicAudioProcessor().apply { setSpeed(clip.speed) }
             video += SpeedChangeEffect(clip.speed)
         }
         val level = if (clip.muted) 0f else clip.volume
         if (level != 1f) audio += gain(level)
+        if (clip.soundFade) audio += SoundFade(clip.durationMs)
         video += clip.lookEffects()
+        if (clip.zoom) video += Zoom(clip.durationMs)
         video += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
         if (clip.text.isNotBlank()) video += textEffect(clip.text, height)
         if (clip.fade) video += Fade(clip.durationMs)
@@ -87,7 +95,16 @@ fun export(context: Context, timeline: Timeline, onDone: (Result<Uri>) -> Unit) 
         .experimentalSetForceAudioTrack(true)
         .build()
     val out = File(context.cacheDir, "GlassCut_${System.currentTimeMillis()}.mp4")
-    Transformer.Builder(context)
+    val builder = Transformer.Builder(context)
+    if (timeline.bitrateMbps > 0f) {
+        val settings = VideoEncoderSettings.Builder()
+            .setBitrate((timeline.bitrateMbps * 1_000_000).toInt())
+            .build()
+        builder.setEncoderFactory(
+            DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(settings).build()
+        )
+    }
+    builder
         .addListener(object : Transformer.Listener {
             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                 onDone(runCatching { saveToGallery(context, out) })
@@ -104,6 +121,25 @@ fun export(context: Context, timeline: Timeline, onDone: (Result<Uri>) -> Unit) 
         })
         .build()
         .start(composition, out.absolutePath)
+}
+
+/** Writes the sound of one clip, as trimmed, to its own file. */
+fun extractAudio(context: Context, clip: Clip, onDone: (Result<Uri>) -> Unit) {
+    val edited = EditedMediaItem.Builder(clip.toMediaItem()).setRemoveVideo(true).build()
+    val out = File(context.filesDir, "audio_${System.nanoTime()}.m4a")
+    Transformer.Builder(context)
+        .addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) =
+                onDone(Result.success(Uri.fromFile(out)))
+
+            override fun onError(
+                composition: Composition,
+                exportResult: ExportResult,
+                exportException: ExportException,
+            ) = onDone(Result.failure(exportException))
+        })
+        .build()
+        .start(edited, out.absolutePath)
 }
 
 /** Turns a still picture into a video clip, so photos and freeze frames edit like any clip. */

@@ -18,6 +18,13 @@ data class Clip(
     val flipped: Boolean = false,
     val fade: Boolean = false,
     val text: String = "",
+    /** Share of the picture cut from each side, as seen after rotation. */
+    val cropLeft: Float = 0f,
+    val cropTop: Float = 0f,
+    val cropRight: Float = 0f,
+    val cropBottom: Float = 0f,
+    val zoom: Boolean = false,
+    val soundFade: Boolean = false,
 ) {
     /** How long the clip lasts on the timeline, after speed. */
     val durationMs: Long get() = ((endMs - startMs) / speed).toLong()
@@ -26,12 +33,15 @@ data class Clip(
 /** Immutable edit model, so undo and redo are just a list of past timelines. */
 data class Timeline(
     val clips: List<Clip> = emptyList(),
-    private val nextId: Long = 1,
+    val nextId: Long = 1,
     /** Canvas shape: "original", "9:16", "1:1" or "16:9". */
     val ratio: String = "original",
     /** Short side of the export in pixels, 0 keeps the first clip's size. */
     val resolution: Int = 0,
     val music: String? = null,
+    /** Export frame rate and video bitrate; 0 leaves them to the source and encoder. */
+    val fps: Int = 0,
+    val bitrateMbps: Float = 0f,
 ) {
     val durationMs: Long get() = clips.sumOf { it.durationMs }
 
@@ -134,6 +144,12 @@ fun outputSize(width: Int, height: Int, ratio: String, resolution: Int): Pair<In
     val h = if (aspect >= 1f) short.toFloat() else short / aspect
     return (w.toInt() / 2 * 2) to (h.toInt() / 2 * 2)
 }
+
+const val ZOOM_TO = 1.3f
+
+/** Picture scale of a zooming clip [localMs] after its start. */
+fun zoomAt(localMs: Long, durationMs: Long): Float =
+    1f + (ZOOM_TO - 1f) * (localMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
 
 fun aspectOf(ratio: String): Float? = when (ratio) {
     "9:16" -> 9f / 16f
