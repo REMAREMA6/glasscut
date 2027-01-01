@@ -50,9 +50,18 @@ class EditorTest {
             } catch (e: InterruptedException) {
                 return@Thread
             }
-            Thread.getAllStackTraces().forEach { (thread, stack) ->
-                if (stack.isNotEmpty()) android.util.Log.e("HANG", "${thread.name} ${thread.state}\n" + stack.joinToString("\n") { "    at $it" })
+            fun log(line: String) = android.util.Log.e("HANG", line)
+            val queue = androidx.test.espresso.IdlingRegistry.getInstance().resources
+            repeat(3) {
+                queue.forEach { log("resource ${it.name} idle=${it.isIdleNow}") }
+                androidx.compose.runtime.Recomposer.runningRecomposers.value.forEach {
+                    log("recomposer ${it.state.value} pending=${it.hasPendingWork} changes=${it.changeCount}")
+                }
+                android.os.Looper.getMainLooper().dump(android.util.LogPrinter(android.util.Log.ERROR, "HANG"), "q ")
+                Thread.sleep(3_000)
             }
+            val bitmap = instrumentation.uiAutomation.takeScreenshot()
+            File(shots, "hang-${System.currentTimeMillis()}.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }.apply { isDaemon = true; start() }
     }
 
