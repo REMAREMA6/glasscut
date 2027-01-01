@@ -4,6 +4,7 @@ package dev.glasscut.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -37,7 +38,7 @@ fun Clip.toMediaItem(): MediaItem = MediaItem.Builder()
     .build()
 
 /** Width and height as displayed, so portrait phone videos stay portrait. */
-private fun displaySize(context: Context, uri: String): Pair<Int, Int> {
+fun displaySize(context: Context, uri: String): Pair<Int, Int> {
     val r = MediaMetadataRetriever()
     return try {
         r.setDataSource(context, Uri.parse(uri))
@@ -51,14 +52,17 @@ private fun displaySize(context: Context, uri: String): Pair<Int, Int> {
     }
 }
 
-private fun silence(): AudioProcessor = ChannelMixingAudioProcessor().apply {
-    putChannelMixingMatrix(ChannelMixingMatrix(1, 1, floatArrayOf(0f)))
-    putChannelMixingMatrix(ChannelMixingMatrix(2, 2, floatArrayOf(0f, 0f, 0f, 0f)))
+private fun gain(level: Float): AudioProcessor = ChannelMixingAudioProcessor().apply {
+    putChannelMixingMatrix(ChannelMixingMatrix(1, 1, floatArrayOf(level)))
+    putChannelMixingMatrix(ChannelMixingMatrix(2, 2, floatArrayOf(level, 0f, 0f, level)))
 }
 
 /** Renders the timeline to an MP4. Must be called on the main thread. */
 fun export(context: Context, timeline: Timeline, onDone: (Result<Uri>) -> Unit) {
-    val (width, height) = displaySize(context, timeline.clips.first().uri)
+    val first = timeline.clips.first()
+    var source = displaySize(context, first.uri)
+    if (first.rotation % 180 != 0) source = source.second to source.first
+    val (width, height) = outputSize(source.first, source.second, timeline.ratio, timeline.resolution)
     val items = timeline.clips.map { clip ->
         val audio = mutableListOf<AudioProcessor>()
         val video = mutableListOf<Effect>()
@@ -66,11 +70,20 @@ fun export(context: Context, timeline: Timeline, onDone: (Result<Uri>) -> Unit) 
             audio += SonicAudioProcessor().apply { setSpeed(clip.speed) }
             video += SpeedChangeEffect(clip.speed)
         }
-        if (clip.muted) audio += silence()
+        val level = if (clip.muted) 0f else clip.volume
+        if (level != 1f) audio += gain(level)
+        video += clip.lookEffects()
         video += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
+        if (clip.text.isNotBlank()) video += textEffect(clip.text, height)
+        if (clip.fade) video += Fade(clip.durationMs)
         EditedMediaItem.Builder(clip.toMediaItem()).setEffects(Effects(audio, video)).build()
     }
-    val composition = Composition.Builder(EditedMediaItemSequence(items))
+    val sequences = mutableListOf(EditedMediaItemSequence(items))
+    timeline.music?.let {
+        val song = EditedMediaItem.Builder(MediaItem.fromUri(it)).setRemoveVideo(true).build()
+        sequences += EditedMediaItemSequence(listOf(song), true)
+    }
+    val composition = Composition.Builder(sequences)
         .experimentalSetForceAudioTrack(true)
         .build()
     val out = File(context.cacheDir, "GlassCut_${System.currentTimeMillis()}.mp4")
@@ -91,6 +104,39 @@ fun export(context: Context, timeline: Timeline, onDone: (Result<Uri>) -> Unit) 
         })
         .build()
         .start(composition, out.absolutePath)
+}
+
+/** Turns a still picture into a video clip, so photos and freeze frames edit like any clip. */
+fun stillToVideo(context: Context, picture: Uri, durationMs: Long, onDone: (Result<Uri>) -> Unit) {
+    val type = context.contentResolver.getType(picture)
+    val item = MediaItem.Builder().setUri(picture).setMimeType(type).setImageDurationMs(durationMs).build()
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(picture).use { BitmapFactory.decodeStream(it, null, bounds) }
+    val w = bounds.outWidth.coerceAtLeast(2)
+    val h = bounds.outHeight.coerceAtLeast(2)
+    val scale = minOf(1f, 1280f / maxOf(w, h))
+    val size = Presentation.createForWidthAndHeight(
+        (w * scale).toInt() / 2 * 2, (h * scale).toInt() / 2 * 2, Presentation.LAYOUT_SCALE_TO_FIT,
+    )
+    val edited = EditedMediaItem.Builder(item)
+        .setDurationUs(durationMs * 1000)
+        .setFrameRate(30)
+        .setEffects(Effects(emptyList(), listOf(size)))
+        .build()
+    val out = File(context.filesDir, "still_${System.nanoTime()}.mp4")
+    Transformer.Builder(context)
+        .addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) =
+                onDone(Result.success(Uri.fromFile(out)))
+
+            override fun onError(
+                composition: Composition,
+                exportResult: ExportResult,
+                exportException: ExportException,
+            ) = onDone(Result.failure(exportException))
+        })
+        .build()
+        .start(edited, out.absolutePath)
 }
 
 private fun saveToGallery(context: Context, file: File): Uri {

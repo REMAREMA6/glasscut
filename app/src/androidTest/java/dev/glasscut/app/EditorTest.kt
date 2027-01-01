@@ -16,6 +16,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.anyIntent
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -171,6 +172,198 @@ class EditorTest {
         val copy = File(app.getExternalFilesDir(null), name)
         app.contentResolver.openInputStream(uri)!!.use { input -> copy.outputStream().use { input.copyTo(it) } }
         return copy
+    }
+
+    /** What one exported video looks like. */
+    private class Movie(file: File) {
+        private val r = MediaMetadataRetriever().apply { setDataSource(file.path) }
+        private fun number(key: Int) = r.extractMetadata(key)!!.toInt()
+        /* Size as a player shows it: portrait files are stored sideways with a rotation tag. */
+        private val turned = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0
+        private val stored = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH) to
+            number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
+        val width = if (turned) stored.second else stored.first
+        val height = if (turned) stored.first else stored.second
+        val durationMs = number(MediaMetadataRetriever.METADATA_KEY_DURATION).toLong()
+        fun frame(ms: Long): Bitmap = r.getFrameAtTime(ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST)!!
+        /** Colour at a point given as fractions of the frame. */
+        fun at(ms: Long, x: Float = 0.5f, y: Float = 0.5f): Int =
+            frame(ms).let { it.getPixel((it.width * x).toInt(), (it.height * y).toInt()) }
+    }
+
+    private fun type(tag: String, text: String) {
+        ui.onNodeWithTag(tag).performTextInput(text)
+        ui.waitForIdle()
+    }
+
+    /** Leaves one 3 second clip of the given colour (0 red, 1 blue). */
+    private fun only(index: Int) {
+        tap("clip${1 - index}"); tap("delete")
+        assertEquals(1, vm.timeline.clips.size)
+    }
+
+    private fun addFiles(vararg names: String) {
+        val uris = names.map { name ->
+            val file = File(app.cacheDir, name)
+            instrumentation.context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
+            Uri.fromFile(file)
+        }
+        val data = Intent().apply {
+            clipData = ClipData.newRawUri("v", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        }
+        Intents.intending(anyIntent()).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, data))
+    }
+
+    private fun white(movie: Movie, ms: Long): Int {
+        val f = movie.frame(ms)
+        var n = 0
+        for (x in 0 until f.width step 2) for (y in 0 until f.height step 2) {
+            val p = f.getPixel(x, y)
+            if (Color.red(p) > 200 && Color.green(p) > 200 && Color.blue(p) > 200) n++
+        }
+        return n
+    }
+
+    @Test fun filtersAndAdjustmentsChangeTheExport() {
+        import()
+        tap("filter"); tap("filter-mono")
+        tap("clip1"); tap("filter-invert")
+        shot("06-filters")
+        var m = Movie(exportTo("filters.mp4"))
+        val grey = m.at(1000)
+        assertTrue("mono is not grey", kotlin.math.abs(Color.red(grey) - Color.blue(grey)) < 20)
+        val inverted = m.at(4000)
+        assertTrue("inverted blue should be yellow", Color.red(inverted) > 180 && Color.blue(inverted) < 80)
+        tap("filter-none")
+        tap("adjust")
+        ui.onNodeWithTag("brightness").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
+        shot("07-adjust")
+        m = Movie(exportTo("bright.mp4"))
+        assertTrue("brightness did not lift green", Color.green(m.at(4000)) > 70)
+    }
+
+    @Test fun textAndFadeShowInTheExport() {
+        import()
+        tap("text"); type("words", "HELLO"); tap("setText")
+        tap("fade")
+        scrub(1500)
+        ui.onNodeWithTag("caption").assertExists()
+        shot("08-text")
+        val m = Movie(exportTo("text.mp4"))
+        assertTrue("no white text", white(m, 1500) > 50)
+        assertTrue("text leaked to the next clip", white(m, 4500) == 0)
+        assertTrue("no fade from black", Color.red(m.at(30, 0.1f, 0.1f)) < 80)
+        assertTrue("middle should be clear", Color.red(m.at(1500, 0.1f, 0.1f)) > 180)
+        assertTrue("no fade to black", Color.red(m.at(2960, 0.1f, 0.1f)) < 80)
+    }
+
+    @Test fun rotateFlipCanvasAndSize() {
+        addFiles("halves.mp4")
+        tap("new")
+        ui.waitUntil(20_000) { vm.timeline.clips.size == 1 }
+        tap("flip")
+        var m = Movie(exportTo("flip.mp4"))
+        assertTrue("flip: left should now be black", Color.red(m.at(1000, 0.25f)) < 60)
+        assertTrue("flip: right should now be white", Color.red(m.at(1000, 0.75f)) > 190)
+        tap("flip"); tap("rotate")
+        m = Movie(exportTo("rotate.mp4"))
+        assertTrue("rotated video should be tall", m.height > m.width)
+        assertTrue("clockwise: white goes to the top", Color.red(m.at(1000, 0.5f, 0.25f)) > 190)
+        assertTrue("clockwise: black goes to the bottom", Color.red(m.at(1000, 0.5f, 0.75f)) < 60)
+        tap("rotate"); tap("rotate"); tap("rotate")
+        tap("canvas"); tap("ratio9:16"); tap("size720")
+        shot("09-canvas")
+        m = Movie(exportTo("canvas.mp4"))
+        assertEquals(720 to 1280, m.width to m.height)
+    }
+
+    @Test fun volumeAndMusic() {
+        import()
+        val full = loudest(exportTo("full.mp4"))
+        tap("volume"); tap("volume25")
+        tap("clip1"); tap("volume25")
+        val low = loudest(exportTo("low.mp4"))
+        assertTrue("volume 25% not quieter: $low vs $full", low < full / 2)
+        tap("mute"); tap("clip0"); tap("mute")
+        val song = File(app.cacheDir, "song.m4a")
+        instrumentation.context.assets.open("song.m4a").use { input -> song.outputStream().use { input.copyTo(it) } }
+        Intents.intending(hasAction(Intent.ACTION_GET_CONTENT)).respondWith(
+            Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(song)))
+        )
+        tap("music")
+        ui.waitUntil(10_000) { vm.timeline.music != null }
+        shot("10-music")
+        val file = exportTo("music.mp4")
+        assertTrue("music missing", loudest(file) > 1000)
+        near(6000, Movie(file).durationMs, 300)
+        tap("music")
+        assertTrue(vm.timeline.music == null)
+    }
+
+    @Test fun photosFreezeFrameAndShare() {
+        addFiles("green.png")
+        tap("new")
+        ui.waitUntil(60_000) { vm.timeline.clips.size == 1 && !vm.busy }
+        near(3000, vm.timeline.durationMs)
+        addFiles("red.mp4")
+        tap("add")
+        ui.waitUntil(20_000) { vm.timeline.clips.size == 2 }
+        scrub(4000); tap("freeze")
+        ui.waitUntil(60_000) { !vm.busy }
+        assertEquals(4, vm.timeline.clips.size)
+        near(7500, vm.timeline.durationMs, 300)
+        shot("11-freeze")
+        val m = Movie(exportTo("photo.mp4"))
+        near(7500, m.durationMs, 400)
+        assertTrue("photo is not green", Color.green(m.at(1500)) > 90 && Color.red(m.at(1500)) < 90)
+        assertTrue("frozen frame is not red", Color.red(m.at(4700)) > 180)
+        Intents.intending(hasAction(Intent.ACTION_CHOOSER))
+            .respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, null))
+        tap("share")
+        Intents.intended(hasAction(Intent.ACTION_CHOOSER))
+    }
+
+    /** Colour of the preview as it is on the screen, at fractions of the canvas. */
+    private fun onScreen(x: Float = 0.5f, y: Float = 0.5f): Int {
+        ui.waitForIdle()
+        Thread.sleep(1200)
+        val box = ui.onNodeWithTag("preview").fetchSemanticsNode().boundsInWindow
+        val screen = instrumentation.uiAutomation.takeScreenshot()
+        return screen.getPixel((box.left + box.width * x).toInt(), (box.top + box.height * y).toInt())
+    }
+
+    private fun isColour(pixel: Int, r: Boolean, g: Boolean, b: Boolean) {
+        val seen = "saw ${Color.red(pixel)},${Color.green(pixel)},${Color.blue(pixel)}"
+        listOf(Color.red(pixel) to r, Color.green(pixel) to g, Color.blue(pixel) to b).forEach { (value, on) ->
+            assertTrue(seen, if (on) value > 170 else value < 90)
+        }
+    }
+
+    @Test fun previewShowsWhatWillExport() {
+        import()
+        scrub(1500); isColour(onScreen(), true, false, false)
+        tap("filter"); tap("filter-invert"); isColour(onScreen(), false, true, true)
+        shot("12-preview-invert")
+        tap("filter-mono")
+        val grey = onScreen()
+        assertTrue("preview not grey", kotlin.math.abs(Color.red(grey) - Color.blue(grey)) < 20)
+        tap("filter-none"); isColour(onScreen(), true, false, false)
+        scrub(4500); isColour(onScreen(), false, false, true)
+        addFiles("halves.mp4")
+        tap("add")
+        ui.waitUntil(20_000) { vm.timeline.clips.size == 3 }
+        tap("clip2")
+        isColour(onScreen(0.25f), true, true, true); isColour(onScreen(0.75f), false, false, false)
+        tap("flip")
+        isColour(onScreen(0.25f), false, false, false); isColour(onScreen(0.75f), true, true, true)
+        tap("flip"); tap("rotate")
+        isColour(onScreen(0.5f, 0.3f), true, true, true); isColour(onScreen(0.5f, 0.7f), false, false, false)
+        shot("13-preview-rotate")
+        tap("rotate"); tap("rotate"); tap("rotate")
+        tap("canvas"); tap("ratio9:16")
+        isColour(onScreen(0.25f, 0.5f), true, true, true); isColour(onScreen(0.75f, 0.5f), false, false, false)
+        isColour(onScreen(0.25f, 0.1f), false, false, false)
+        shot("14-preview-9x16")
     }
 
     @Test fun mutedClipsExportSilent() {

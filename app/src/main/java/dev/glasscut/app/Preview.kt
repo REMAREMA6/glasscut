@@ -1,0 +1,107 @@
+package dev.glasscut.app
+
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.view.TextureView
+import android.view.View
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.min
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** The same colour changes the export makes, as one matrix for the screen. */
+private fun colourOf(clip: Clip): ColorMatrix {
+    val total = ColorMatrix()
+    fun then(vararg m: Float) = total.postConcat(ColorMatrix(m))
+    fun scale(r: Float, g: Float, b: Float, shift: Float) =
+        then(r, 0f, 0f, 0f, shift, 0f, g, 0f, 0f, shift, 0f, 0f, b, 0f, shift, 0f, 0f, 0f, 1f, 0f)
+    when (clip.filter) {
+        "mono" -> total.postConcat(ColorMatrix().apply { setSaturation(0f) })
+        "invert" -> scale(-1f, -1f, -1f, 255f)
+        "warm" -> scale(1.2f, 1f, 0.8f, 0f)
+        "cool" -> scale(0.8f, 1f, 1.2f, 0f)
+    }
+    if (clip.brightness != 0f) scale(1f, 1f, 1f, clip.brightness * 255f)
+    if (clip.contrast != 0f) {
+        val k = (1f + clip.contrast) / (1.0001f - clip.contrast)
+        scale(k, k, k, 127.5f * (1f - k))
+    }
+    if (clip.saturation != 0f) total.postConcat(ColorMatrix().apply { setSaturation(1f + clip.saturation) })
+    return total
+}
+
+/** Largest box of the given shape that fits. */
+private fun fit(aspect: Float, width: Dp, height: Dp): Pair<Dp, Dp> {
+    val w = min(width, height * aspect)
+    return w to w / aspect
+}
+
+/** Shows the clip under the playhead on the chosen canvas, as it will export. */
+@Composable
+fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: Modifier) {
+    val context = LocalContext.current
+    val clip = timeline.clips.getOrNull(timeline.indexAt(playheadMs))
+    val first = timeline.clips.firstOrNull()
+    val sizes by produceState(emptyMap<String, Pair<Int, Int>>(), timeline.clips.map { it.uri }) {
+        value = withContext(Dispatchers.IO) {
+            timeline.clips.map { it.uri }.distinct().associateWith { displaySize(context, it) }
+        }
+    }
+    fun aspect(c: Clip?): Float {
+        val (w, h) = sizes[c?.uri] ?: (16 to 9)
+        return if ((c?.rotation ?: 0) % 180 != 0) h.toFloat() / w else w.toFloat() / h
+    }
+    BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
+        val canvas = fit(aspectOf(timeline.ratio) ?: aspect(first), maxWidth, maxHeight)
+        val picture = fit(aspect(clip), canvas.first, canvas.second)
+        val turned = (clip?.rotation ?: 0) % 180 != 0
+        val density = LocalDensity.current
+        Box(
+            Modifier.size(canvas.first, canvas.second).clipToBounds().background(Color.Black).testTag("preview"),
+            contentAlignment = Alignment.Center,
+        ) {
+            AndroidView(
+                factory = { TextureView(it).also(player::setVideoTextureView) },
+                modifier = Modifier.requiredSize(
+                    if (turned) picture.second else picture.first,
+                    if (turned) picture.first else picture.second,
+                ),
+                update = { view ->
+                    // Export turns anticlockwise for positive degrees; views turn clockwise.
+                    view.rotation = -(clip?.rotation ?: 0).toFloat()
+                    view.scaleX = if (clip?.flipped == true) -1f else 1f
+                    val paint = Paint().apply {
+                        if (clip != null) colorFilter = ColorMatrixColorFilter(colourOf(clip))
+                    }
+                    view.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+                    view.setLayerPaint(paint)
+                },
+            )
+            val dark = timeline.fadeAt(playheadMs)
+            if (dark > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dark)))
+            clip?.text?.takeIf { it.isNotBlank() }?.let {
+                Text(it, Modifier.testTag("caption"), color = Color.White, fontSize = with(density) { (canvas.second / 8).toSp() })
+            }
+        }
+    }
+}

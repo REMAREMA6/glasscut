@@ -40,6 +40,18 @@ class TimelineTest {
         assertEquals(two, two.move(a.id, -1))
     }
 
+    @Test fun fadesAtBothEnds() {
+        assertEquals(1f, fadeDarkness(0, 3000))
+        assertEquals(0f, fadeDarkness(1500, 3000))
+        assertEquals(1f, fadeDarkness(3000, 3000))
+    }
+
+    @Test fun canvasSizes() {
+        assertEquals(360 to 640, outputSize(640, 360, "9:16", 0))
+        assertEquals(1280 to 720, outputSize(640, 360, "original", 720))
+        assertEquals(360 to 360, outputSize(640, 360, "1:1", 0))
+    }
+
     @Test fun undoRedo() {
         val h = History().apply(two).apply(two.split(1000))
         assertEquals(2, h.undo().present.clips.size)
