@@ -1,6 +1,7 @@
 package dev.glasscut.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TimelineTest {
@@ -56,5 +57,17 @@ class TimelineTest {
         val h = History().apply(two).apply(two.split(1000))
         assertEquals(2, h.undo().present.clips.size)
         assertEquals(3, h.undo().redo().present.clips.size)
+    }
+
+    @Test fun speedCurveChangesLengthAndMapsBothWays() {
+        val clip = Clip(1, "a", 8000, curve = listOf(1f, 1f, 4f, 4f, 4f))
+        assertTrue(clip.durationMs < 8000)
+        val source = clip.sourceAt(2000)
+        assertTrue(kotlin.math.abs(clip.localAt(source) - 2000) <= 2)
+    }
+
+    @Test fun beatsAreFoundAtEachClick() {
+        val levels = List(200) { if (it % 25 < 2) 20000 else 50 }
+        assertEquals(listOf(0L, 500L, 1000L, 1500L, 2000L, 2500L, 3000L, 3500L), findBeats(levels, 20))
     }
 }

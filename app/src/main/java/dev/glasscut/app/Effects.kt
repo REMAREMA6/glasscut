@@ -18,6 +18,7 @@ import androidx.media3.effect.Brightness
 import androidx.media3.effect.Contrast
 import androidx.media3.effect.HslAdjustment
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.RgbAdjustment
 import androidx.media3.effect.RgbFilter
 import androidx.media3.effect.RgbMatrix
@@ -52,29 +53,29 @@ fun Clip.lookEffects(): List<Effect> = buildList {
 }
 
 /** Fades from and to black. Use a new instance for every clip. */
-class Fade(private val durationMs: Long) : RgbMatrix {
+class Fade(private val durationMs: Long, private val offsetMs: Long = 0) : RgbMatrix {
     private var firstUs = Long.MAX_VALUE
 
     override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
         firstUs = minOf(firstUs, presentationTimeUs)
-        val light = 1f - fadeDarkness((presentationTimeUs - firstUs) / 1000, durationMs)
+        val light = 1f - fadeDarkness(offsetMs + (presentationTimeUs - firstUs) / 1000, durationMs)
         return floatArrayOf(light, 0f, 0f, 0f, 0f, light, 0f, 0f, 0f, 0f, light, 0f, 0f, 0f, 0f, 1f)
     }
 }
 
 /** Slow zoom in over the whole clip. Use a new instance for every clip. */
-class Zoom(private val durationMs: Long) : MatrixTransformation {
+class Zoom(private val durationMs: Long, private val offsetMs: Long = 0) : MatrixTransformation {
     private var firstUs = Long.MAX_VALUE
 
     override fun getMatrix(presentationTimeUs: Long): Matrix {
         firstUs = minOf(firstUs, presentationTimeUs)
-        val scale = zoomAt((presentationTimeUs - firstUs) / 1000, durationMs)
+        val scale = zoomAt(offsetMs + (presentationTimeUs - firstUs) / 1000, durationMs)
         return Matrix().apply { setScale(scale, scale) }
     }
 }
 
 /** Fades the sound of one clip in and out. Use a new instance for every clip. */
-class SoundFade(private val durationMs: Long) : BaseAudioProcessor() {
+class SoundFade(private val durationMs: Long, private val offsetMs: Long = 0) : BaseAudioProcessor() {
     private var frames = 0L
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
@@ -87,7 +88,7 @@ class SoundFade(private val durationMs: Long) : BaseAudioProcessor() {
     override fun queueInput(inputBuffer: ByteBuffer) {
         val out = replaceOutputBuffer(inputBuffer.remaining())
         while (inputBuffer.hasRemaining()) {
-            val ms = frames * 1000 / inputAudioFormat.sampleRate
+            val ms = offsetMs + frames * 1000 / inputAudioFormat.sampleRate
             val gain = 1f - fadeDarkness(ms, durationMs)
             repeat(inputAudioFormat.channelCount) {
                 out.putShort((inputBuffer.short * gain).toInt().toShort())
@@ -100,12 +101,37 @@ class SoundFade(private val durationMs: Long) : BaseAudioProcessor() {
     override fun onFlush() { frames = 0 }
 }
 
-/** White text in the middle of the frame, sized to the output height. */
-fun textEffect(text: String, outputHeight: Int): Effect {
+fun textColour(name: String): Int = when (name) {
+    "black" -> Color.BLACK
+    "yellow" -> Color.YELLOW
+    "red" -> Color.RED
+    else -> Color.WHITE
+}
+
+/** Text height as a fraction of the picture height. */
+fun textScale(size: Int): Float = when (size) { 0 -> 1f / 14; 2 -> 1f / 5; else -> 1f / 8 }
+
+fun textHeight(place: String): Float = when (place) { "top" -> 0.65f; "bottom" -> -0.65f; else -> 0f }
+
+/** The clip's caption, sized to the output height. Use a new instance for every segment. */
+fun textEffect(clip: Clip, outputHeight: Int, offsetMs: Long): Effect {
+    val text = clip.text
     val styled = SpannableString(text)
     val flags = Spanned.SPAN_INCLUSIVE_EXCLUSIVE
-    styled.setSpan(ForegroundColorSpan(Color.WHITE), 0, text.length, flags)
-    styled.setSpan(AbsoluteSizeSpan(outputHeight / 8), 0, text.length, flags)
-    val overlay: TextureOverlay = TextOverlay.createStaticTextOverlay(styled)
+    styled.setSpan(ForegroundColorSpan(textColour(clip.textColor)), 0, text.length, flags)
+    styled.setSpan(AbsoluteSizeSpan((outputHeight * textScale(clip.textSize)).toInt()), 0, text.length, flags)
+    val overlay: TextureOverlay = object : TextOverlay() {
+        private var firstUs = Long.MAX_VALUE
+        override fun getText(presentationTimeUs: Long) = styled
+        override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+            firstUs = minOf(firstUs, presentationTimeUs)
+            val local = offsetMs + (presentationTimeUs - firstUs) / 1000
+            val alpha = if (clip.textFadeIn) (local.toFloat() / (2 * FADE_MS)).coerceIn(0f, 1f) else 1f
+            return OverlaySettings.Builder()
+                .setBackgroundFrameAnchor(0f, textHeight(clip.textPlace))
+                .setAlphaScale(alpha)
+                .build()
+        }
+    }
     return OverlayEffect(ImmutableList.of(overlay))
 }

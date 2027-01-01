@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import dev.chrisbanes.haze.HazeState
@@ -127,6 +130,7 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
         if (it != null) vm.setMusic(it)
     }
     var playing by remember { mutableStateOf(false) }
+    var zoom by remember { mutableStateOf(1) }
     val timeline = vm.timeline
 
     DisposableEffect(player) {
@@ -158,7 +162,10 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
         while (playing) {
             val i = player.currentMediaItemIndex
             vm.timeline.clips.getOrNull(i)?.let {
-                vm.playheadMs = vm.timeline.startOf(i) + (player.currentPosition / it.speed).toLong()
+                val source = it.startMs + player.currentPosition
+                vm.playheadMs = vm.timeline.startOf(i) + it.localAt(source)
+                val rate = PlaybackParameters(it.speedAt(source), it.pitch)
+                if (player.playbackParameters != rate) player.playbackParameters = rate
                 val quiet = if (it.soundFade) {
                     fadeDarkness(vm.playheadMs - vm.timeline.startOf(i), it.durationMs)
                 } else 0f
@@ -226,6 +233,9 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
                 ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (playing) "Pause" else "Play") }
                 Text("${clock(vm.playheadMs)} / ${clock(timeline.durationMs)}", Modifier.testTag("time"))
                 Spacer(Modifier.weight(1f))
+                TextButton({ seek((vm.playheadMs - 50).coerceAtLeast(0)) }, Modifier.testTag("back")) { Text("-.05") }
+                TextButton({ seek((vm.playheadMs + 50).coerceAtMost(vm.timeline.durationMs)) }, Modifier.testTag("forward")) { Text("+.05") }
+                TextButton({ zoom = ZOOMS[(ZOOMS.indexOf(zoom) + 1) % ZOOMS.size] }, Modifier.testTag("zoomTimeline")) { Text("${zoom}x") }
                 IconButton(pick, Modifier.testTag("add")) { Icon(Icons.Filled.Add, "Add video") }
             }
             Slider(
@@ -234,9 +244,17 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
                 valueRange = 0f..timeline.durationMs.coerceAtLeast(1).toFloat(),
                 modifier = Modifier.testTag("scrub"),
             )
+            if (timeline.beats.isNotEmpty()) {
+                Canvas(Modifier.fillMaxWidth().height(8.dp).padding(horizontal = 10.dp).testTag("beats")) {
+                    timeline.beats.forEach {
+                        val x = size.width * it / timeline.durationMs.coerceAtLeast(1)
+                        drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                    }
+                }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 timeline.clips.forEachIndexed { i, clip ->
-                    ClipTile(clip, clip.id == vm.selectedId, "clip$i") {
+                    ClipTile(clip, clip.id == vm.selectedId, "clip$i", zoom) {
                         vm.select(clip.id)
                         player.seekToTimeline(vm.timeline, vm.playheadMs)
                     }
@@ -259,6 +277,24 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
                     Chip("speed$s", "${s}x", clip.speed == s) { vm.setSpeed(s) }
                 }
             }
+            "curve" -> Column(Modifier.padding(horizontal = 12.dp)) {
+                val points = clip.curve.ifEmpty { List(5) { clip.speed } }
+                points.forEachIndexed { i, value ->
+                    Adjust("curve$i", "Point ${i + 1}", value, 0.25f..4f) { v ->
+                        vm.edit { it.copy(curve = points.toMutableList().apply { set(i, v) }) }
+                    }
+                }
+                TextButton({ vm.edit { it.copy(curve = emptyList()) } }, Modifier.testTag("noCurve")) { Text("Remove curve") }
+            }
+            "voice" -> Panel {
+                listOf(0.7f to "Deep", 1f to "Normal", 1.5f to "High").forEach { (pitch, label) ->
+                    Chip("pitch$pitch", label, clip.pitch == pitch) { vm.edit { it.copy(pitch = pitch) } }
+                }
+            }
+            "beats" -> Panel {
+                Chip("beat", "Mark or unmark here", false) { vm.toggleBeat() }
+                Chip("autoBeats", "Find in music", false) { vm.findMusicBeats() }
+            }
             "volume" -> Panel {
                 listOf(0, 25, 50, 100, 200).forEach { v ->
                     Chip("volume$v", "$v%", clip.volume == v / 100f) { vm.edit { it.copy(volume = v / 100f) } }
@@ -275,11 +311,25 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
                 Adjust("contrast", "Contrast", clip.contrast) { v -> vm.edit { it.copy(contrast = v) } }
                 Adjust("saturation", "Colour", clip.saturation) { v -> vm.edit { it.copy(saturation = v) } }
             }
-            "text" -> Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                var words by remember(clip.id, clip.text) { mutableStateOf(clip.text) }
-                val focus = LocalFocusManager.current
-                OutlinedTextField(words, { words = it }, Modifier.weight(1f).testTag("words"), singleLine = true)
-                TextButton({ focus.clearFocus(); vm.edit { it.copy(text = words) } }, Modifier.testTag("setText")) { Text("Apply") }
+            "text" -> Column {
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    var words by remember(clip.id, clip.text) { mutableStateOf(clip.text) }
+                    val focus = LocalFocusManager.current
+                    OutlinedTextField(words, { words = it }, Modifier.weight(1f).testTag("words"), singleLine = true)
+                    TextButton({ focus.clearFocus(); vm.edit { it.copy(text = words) } }, Modifier.testTag("setText")) { Text("Apply") }
+                }
+                Panel {
+                    listOf("Small", "Medium", "Large").forEachIndexed { i, label ->
+                        Chip("textSize$i", label, clip.textSize == i) { vm.edit { it.copy(textSize = i) } }
+                    }
+                    listOf("top" to "Top", "middle" to "Middle", "bottom" to "Bottom").forEach { (key, label) ->
+                        Chip("place-$key", label, clip.textPlace == key) { vm.edit { it.copy(textPlace = key) } }
+                    }
+                    listOf("white" to "White", "black" to "Black", "yellow" to "Yellow", "red" to "Red").forEach { (key, label) ->
+                        Chip("color-$key", label, clip.textColor == key) { vm.edit { it.copy(textColor = key) } }
+                    }
+                    Chip("textFadeIn", "Fade in", clip.textFadeIn) { vm.edit { it.copy(textFadeIn = !it.textFadeIn) } }
+                }
             }
             "crop" -> Column(Modifier.padding(horizontal = 12.dp)) {
                 Adjust("cropLeft", "Left", clip.cropLeft, 0f..0.45f) { v -> vm.edit { it.copy(cropLeft = v) } }
@@ -319,6 +369,9 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
             Tool("trimEnd", "Cut right", Icons.AutoMirrored.Filled.ArrowForward, vm::trimEnd)
             Tool("delete", "Delete", Icons.Filled.Delete, vm::delete)
             Tool("speed", "Speed", Icons.Filled.Speed) { toggle("speed") }
+            Tool("curve", "Curve", Icons.Filled.Timeline) { toggle("curve") }
+            Tool("voice", "Voice", Icons.Filled.RecordVoiceOver) { toggle("voice") }
+            Tool("beats", "Beats", Icons.Filled.Flag) { toggle("beats") }
             Tool("mute", if (clip?.muted == true) "Unmute" else "Mute",
                 if (clip?.muted == true) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                 vm::toggleMute)
@@ -400,7 +453,7 @@ private fun Tool(tag: String, label: String, icon: ImageVector, onClick: () -> U
 }
 
 @Composable
-private fun ClipTile(clip: Clip, selected: Boolean, tag: String, onClick: () -> Unit) {
+private fun ClipTile(clip: Clip, selected: Boolean, tag: String, zoom: Int, onClick: () -> Unit) {
     val context = LocalContext.current
     val frame by produceState<ImageBitmap?>(null, clip.uri, clip.startMs) {
         value = withContext(Dispatchers.IO) {
@@ -417,7 +470,7 @@ private fun ClipTile(clip: Clip, selected: Boolean, tag: String, onClick: () -> 
     }
     Box(
         Modifier
-            .width((clip.durationMs / 40).toInt().coerceIn(56, 240).dp)
+            .width(((clip.durationMs / 40).toInt().coerceIn(56, 240) * zoom).dp)
             .height(56.dp)
             .clip(RoundedCornerShape(8.dp))
             .border(if (selected) 3.dp else 1.dp, if (selected) Color.White else Color.Gray, RoundedCornerShape(8.dp))
@@ -426,7 +479,8 @@ private fun ClipTile(clip: Clip, selected: Boolean, tag: String, onClick: () -> 
     ) {
         frame?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         Text(
-            "${"%.1f".format(clip.durationMs / 1000f)}s" + if (clip.speed != 1f) " ${clip.speed}x" else "",
+            "${"%.1f".format(clip.durationMs / 1000f)}s" +
+                if (clip.curve.isNotEmpty()) " curve" else if (clip.speed != 1f) " ${clip.speed}x" else "",
             Modifier.align(Alignment.BottomStart).glass(6).padding(horizontal = 4.dp),
             fontSize = 10.sp,
         )
@@ -435,7 +489,7 @@ private fun ClipTile(clip: Clip, selected: Boolean, tag: String, onClick: () -> 
 
 private fun ExoPlayer.matchClip(timeline: Timeline, index: Int) {
     val clip = timeline.clips.getOrNull(index) ?: return
-    setPlaybackSpeed(clip.speed)
+    playbackParameters = PlaybackParameters(clip.speedAt(clip.startMs), clip.pitch)
     volume = if (clip.muted) 0f else clip.volume.coerceAtMost(1f)
 }
 
@@ -444,8 +498,10 @@ private fun ExoPlayer.seekToTimeline(timeline: Timeline, positionMs: Long) {
     if (i < 0) return
     val clip = timeline.clips[i]
     matchClip(timeline, i)
-    val local = ((positionMs - timeline.startOf(i)) * clip.speed).toLong()
+    val local = clip.sourceAt(positionMs - timeline.startOf(i)) - clip.startMs
     seekTo(i, local.coerceIn(0, (clip.endMs - clip.startMs - 1).coerceAtLeast(0)))
 }
+
+private val ZOOMS = listOf(1, 2, 5, 10, 30)
 
 private fun clock(ms: Long) = "%d:%02d.%d".format(ms / 60000, ms / 1000 % 60, ms / 100 % 10)
