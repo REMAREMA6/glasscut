@@ -74,7 +74,7 @@ private fun Tool(tag: String, label: String, icon: ImageVector, onClick: () -> U
 private val TITLES = mapOf(
     "filter" to "Filter", "trim" to "Trim", "speed" to "Speed", "volume" to "Volume", "fade" to "Fade",
     "crop" to "Crop", "voice" to "Voice Effect", "text" to "Text", "music" to "Music", "layers" to "Insert",
-    "canvas" to "Video Settings", "export" to "Export", "project" to "Project",
+    "canvas" to "Video Settings", "transition" to "Transition", "export" to "Export", "project" to "Project",
 )
 
 /** VN's pull-up panel: a title, a tick to close, and the controls. */
@@ -131,6 +131,12 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 if (vm.timeline.music != null) Chip("autoBeats", "Auto Beats", false) { vm.findMusicBeats() }
             }
             "layers" -> LayerPanel(vm)
+            "transition" -> Panel {
+                val current = vm.timeline.clips.firstOrNull { it.id == vm.cutId }?.transition
+                TRANSITIONS.forEach { (key, label) ->
+                    Chip("tr-$key", label, current == key) { vm.setTransition(key) }
+                }
+            }
         }
         if (clip != null) when (name) {
             "trim" -> Panel {

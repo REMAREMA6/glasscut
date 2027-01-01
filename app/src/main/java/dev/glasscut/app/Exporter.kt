@@ -100,6 +100,13 @@ fun export(
             if (clip.zoom) video += Zoom(clip.durationMs, offset)
             video += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
             val at = timeline.startOf(timeline.clips.indexOf(clip)) + offset
+            val index = timeline.clips.indexOf(clip)
+            val turns = clip.transition != "none" || (timeline.clips.getOrNull(index + 1)?.transition ?: "none") != "none"
+            if (turns) {
+                video += OverlayEffect(ImmutableList.of<TextureOverlay>(
+                    TransitionOverlay(context, timeline, index, offset, width, height)
+                ))
+            }
             val seen = timeline.layers.filter {
                 it.startMs < at + segment.durationMs && it.startMs + it.durationMs > at
             }
@@ -308,7 +315,7 @@ fun saveCover(context: Context, timeline: Timeline, positionMs: Long, onDone: (R
     // Render that one moment through the same pipeline as the video.
     val still = clip.copy(
         startMs = at, endMs = at + Timeline.MIN_MS, curve = emptyList(), speed = 1f,
-        fade = false, soundFade = false, zoom = false, textFadeIn = false,
+        fade = false, soundFade = false, zoom = false, textFadeIn = false, transition = "none",
     )
     export(context, timeline.copy(
         clips = listOf(still), music = null, fps = 0,

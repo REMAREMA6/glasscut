@@ -1,6 +1,10 @@
 package dev.glasscut.app
 
+import android.graphics.Bitmap
 import android.graphics.ColorMatrix
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
 import android.view.TextureView
@@ -33,7 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** The same colour changes the export makes, as one matrix for the screen. */
-private fun colourOf(clip: Clip): ColorMatrix {
+fun colourOf(clip: Clip): ColorMatrix {
     val total = ColorMatrix()
     fun then(vararg m: Float) = total.postConcat(ColorMatrix(m))
     fun scale(r: Float, g: Float, b: Float, shift: Float) =
@@ -51,6 +55,32 @@ private fun colourOf(clip: Clip): ColorMatrix {
     }
     if (clip.saturation != 0f) total.postConcat(ColorMatrix().apply { setSaturation(1f + clip.saturation) })
     return total
+}
+
+/** The same transition pictures the export draws, over the player. */
+@Composable
+private fun TransitionPreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val (w, h) = with(density) {
+        val scale = minOf(1f, 640f / maxOf(width.toPx(), height.toPx(), 1f))
+        (width.toPx() * scale).toInt().coerceAtLeast(2) to (height.toPx() * scale).toInt().coerceAtLeast(2)
+    }
+    val transition = timeline.transitionAt(playheadMs)
+    // The last frame before every cut that has a transition, ready before it is needed.
+    val wanted = timeline.clips.indices.filter { i ->
+        timeline.clips[i].transition != "none" || timeline.clips.getOrNull(i + 1)?.transition != null &&
+            timeline.clips[i + 1].transition != "none"
+    }.map { timeline.clips[it] }
+    val stills by produceState(emptyMap<Long, Bitmap>(), wanted, w, h) {
+        value = withContext(Dispatchers.IO) { wanted.associate { it.id to lastFrame(context, it, w, h) } }
+    }
+    val old = transition?.let { stills[timeline.clips[it.from].id] } ?: return
+    Image(
+        transitionPicture(transition, old).asImageBitmap(), null,
+        Modifier.fillMaxSize().alpha(transition.opacity).testTag("transition"),
+        contentScale = ContentScale.FillBounds,
+    )
 }
 
 /** Largest box of the given shape that fits. */
@@ -116,6 +146,7 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                     )
                 }
             }
+            TransitionPreview(timeline, playheadMs, canvas.first, canvas.second)
             LayerPreview(timeline, playheadMs, canvas.first, canvas.second)
             val dark = timeline.fadeAt(playheadMs)
             if (dark > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dark)))
