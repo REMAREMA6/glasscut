@@ -326,6 +326,11 @@ private fun saveFrame(context: Context, video: File): Uri {
         r.release()
         video.delete()
     }
+    return savePicture(context, frame)
+}
+
+/** Puts a picture in Pictures/GlassCut. */
+fun savePicture(context: Context, frame: Bitmap): Uri {
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, "GlassCut_cover_${System.currentTimeMillis()}.jpg")
         put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")

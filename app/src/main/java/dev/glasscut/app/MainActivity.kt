@@ -87,14 +87,18 @@ fun App(vm: EditorViewModel) {
         GlassBackdrop(haze)
         CompositionLocalProvider(LocalHaze provides haze, LocalContentColor provides Color.White) {
             Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
-                if (vm.timeline.clips.isEmpty() && vm.history.past.isEmpty()) Home(vm, pick) else Editor(vm, pick)
+                var capture by remember { mutableStateOf<Uri?>(null) }
+                val video = capture
+                if (video != null) FrameCapture(vm, video) { capture = null; vm.clearMessage() }
+                else if (vm.timeline.clips.isEmpty() && vm.history.past.isEmpty()) Home(vm, pick) { capture = it }
+                else Editor(vm, pick)
             }
         }
     }
 }
 
 @Composable
-private fun Home(vm: EditorViewModel, pick: () -> Unit) {
+private fun Home(vm: EditorViewModel, pick: () -> Unit, capture: (Uri) -> Unit) {
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
         if (it != null) vm.importProject(it)
     }
@@ -109,6 +113,8 @@ private fun Home(vm: EditorViewModel, pick: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Text("New Video", fontSize = 18.sp)
         }
+        HomeTools(vm, capture)
+        if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("busy"))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Projects", Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Bold)
             IconButton({ opener.launch("application/zip") }, Modifier.testTag("importProject")) {

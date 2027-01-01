@@ -688,6 +688,41 @@ class EditorTest {
         assertEquals(before, vm.timeline.clips.single().uri)
     }
 
+    @Test fun beatsClipsCutsVideosToTheSong() {
+        val click = File(app.cacheDir, "click.m4a")
+        instrumentation.context.assets.open("click.m4a").use { input -> click.outputStream().use { input.copyTo(it) } }
+        // The video picker keeps the usual red and blue; the music picker gets a click every half second.
+        Intents.intending(hasAction(Intent.ACTION_GET_CONTENT)).respondWith(
+            Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(click)))
+        )
+        shot("27-home-tools")
+        tap("beatsClips")
+        ui.waitUntil(60_000) { vm.timeline.clips.size > 2 }
+        assertEquals(8, vm.timeline.clips.size)
+        vm.timeline.clips.forEach { near(500, it.durationMs, 80) }
+        shot("28-beats-clips")
+        val m = Movie(exportTo("beatsclips.mp4"))
+        near(4000, m.durationMs, 300)
+        assertTrue("first piece should be red", Color.red(m.at(250)) > 180 && Color.blue(m.at(250)) < 80)
+        assertTrue("second piece should be blue", Color.blue(m.at(750)) > 180 && Color.red(m.at(750)) < 80)
+    }
+
+    @Test fun frameCaptureSavesTheChosenMoment() {
+        load("twotone.mp4")
+        tap("home")
+        tap("frameCapture")
+        ui.onNodeWithTag("captureSlider").performSemanticsAction(SemanticsActions.SetProgress) { it(2000f) }
+        ui.waitForIdle()
+        shot("29-frame-capture")
+        ui.onNodeWithTag("captureSave").performClick()
+        ui.waitUntil(30_000) { !vm.busy && vm.lastCover != null }
+        val picture = app.contentResolver.openInputStream(vm.lastCover!!)!!
+            .use { android.graphics.BitmapFactory.decodeStream(it) }
+        val middle = picture.getPixel(picture.width / 2, picture.height / 2)
+        assertTrue("saved the wrong moment", Color.blue(middle) > 180 && Color.red(middle) < 80)
+        ui.onNodeWithTag("captureBack").performClick()
+    }
+
     @Test fun voiceAndSpeedCurve() {
         import()
         only(0)
