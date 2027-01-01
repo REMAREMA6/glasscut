@@ -1,0 +1,164 @@
+package dev.glasscut.app
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** The layers showing at [playheadMs], placed on a canvas of the given size as they will export. */
+@Composable
+fun LayerPreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
+    val context = LocalContext.current
+    timeline.layers.filter { it.visibleAt(playheadMs) }.forEach { layer ->
+        key(layer.id) {
+            val pictures = remember(layer.uri, layer.mask, layer.chroma, layer.durationMs) {
+                LayerPictures(context, layer)
+            }
+            val step = if (layer.isVideo) (playheadMs - layer.startMs) / 100 else 0L
+            val picture by produceState<android.graphics.Bitmap?>(null, pictures, step) {
+                value = withContext(Dispatchers.IO) { pictures.at(step * 100) }
+            }
+            picture?.let {
+                val pose = layer.poseAt(playheadMs)
+                val w = width * pose.scale
+                Image(
+                    it.asImageBitmap(), null,
+                    Modifier
+                        .offset(width * (pose.x / 2), height * (-pose.y / 2))
+                        .requiredSize(w, w * (it.height.toFloat() / it.width))
+                        .alpha(layer.opacity),
+                    contentScale = ContentScale.FillBounds,
+                )
+            }
+        }
+    }
+}
+
+/** One row per layer under the main track, drawn to time. */
+@Composable
+fun LayerTracks(vm: EditorViewModel) {
+    val total = vm.timeline.durationMs.coerceAtLeast(1).toFloat()
+    Column(Modifier.heightIn(max = 66.dp).verticalScroll(rememberScrollState())) {
+        vm.timeline.layers.forEachIndexed { i, layer ->
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+                val chosen = vm.layerId == layer.id
+                Box(
+                    Modifier
+                        .offset(x = maxWidth * (layer.startMs / total))
+                        .width((maxWidth * (layer.durationMs / total)).coerceAtLeast(40.dp))
+                        .height(20.dp)
+                        .background(Color(if (chosen) 0x88FFFFFF else 0x33FFFFFF), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color.Gray, RoundedCornerShape(6.dp))
+                        .clickable { vm.layerId = layer.id }
+                        .testTag("layer$i"),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    val name = when {
+                        layer.uri.startsWith("sticker:") -> layer.uri.removePrefix("sticker:")
+                        layer.isVideo -> "Video"
+                        else -> "Photo"
+                    }
+                    Text(name, Modifier.padding(horizontal = 4.dp), fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Choices(content: @Composable RowScope.() -> Unit) = Row(
+    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+    Arrangement.spacedBy(6.dp),
+    content = content,
+)
+
+@Composable
+private fun Choice(tag: String, label: String, selected: Boolean = false, onClick: () -> Unit) =
+    FilterChip(selected, onClick, { Text(label) }, Modifier.testTag(tag))
+
+@Composable
+private fun Setting(
+    tag: String,
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
+    var shown by remember(value) { mutableStateOf(value) }
+    Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(70.dp), fontSize = 12.sp)
+        Slider(
+            value = shown,
+            onValueChange = { shown = it },
+            onValueChangeFinished = { onChange(shown) },
+            valueRange = range,
+            modifier = Modifier.height(32.dp).testTag(tag).semantics {
+                setProgress { shown = it; onChange(it); true }
+            },
+        )
+    }
+}
+
+@Composable
+fun LayerPanel(vm: EditorViewModel) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        if (it != null) vm.addLayerFile(it)
+    }
+    Column(Modifier.heightIn(max = 190.dp).verticalScroll(rememberScrollState())) {
+        Choices {
+            Choice("addLayer", "Add photo or video") {
+                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            }
+            listOf("star" to "\u2B50", "heart" to "\u2764\uFE0F", "fire" to "\uD83D\uDD25", "laugh" to "\uD83D\uDE02")
+                .forEach { (name, emoji) -> Choice("sticker-$name", emoji) { vm.addSticker(emoji) } }
+        }
+        val layer = vm.layer ?: return@Column
+        val now = vm.playheadMs
+        val pose = layer.poseAt(now)
+        Setting("layerX", "Across", pose.x, -1f..1f) { v -> vm.editLayer { it.place(now) { p -> p.copy(x = v) } } }
+        Setting("layerY", "Up", pose.y, -1f..1f) { v -> vm.editLayer { it.place(now) { p -> p.copy(y = v) } } }
+        Setting("layerScale", "Size", pose.scale, 0.1f..1f) { v -> vm.editLayer { it.place(now) { p -> p.copy(scale = v) } } }
+        Setting("layerOpacity", "Opacity", layer.opacity, 0f..1f) { v -> vm.editLayer { it.copy(opacity = v) } }
+        Choices {
+            listOf("none" to "No mask", "circle" to "Circle", "rounded" to "Rounded").forEach { (key, label) ->
+                Choice("mask-$key", label, layer.mask == key) { vm.editLayer { it.copy(mask = key) } }
+            }
+            listOf("none" to "Keep colours", "green" to "Remove green", "blue" to "Remove blue").forEach { (key, label) ->
+                Choice("chroma-$key", label, layer.chroma == key) { vm.editLayer { it.copy(chroma = key) } }
+            }
+        }
+        Choices {
+            Choice("keyframe", "Keyframe here (${layer.keys.size})") { vm.editLayer { it.toggleKey(now) } }
+            Choice("startHere", "Start here") { vm.editLayer { it.copy(startMs = now) } }
+            Choice("endHere", "End here") {
+                if (now > layer.startMs + 100) vm.editLayer { it.copy(durationMs = now - it.startMs) }
+            }
+            Choice("removeLayer", "Delete layer") { vm.removeLayer() }
+        }
+    }
+}

@@ -40,12 +40,15 @@ object Drafts {
     /** Writes one file holding the project and every video and sound it uses. */
     fun pack(context: Context, timeline: Timeline, out: OutputStream) {
         val names = LinkedHashMap<String, String>()
-        (timeline.clips.map { it.uri } + listOfNotNull(timeline.music)).forEach {
+        val used = timeline.clips.map { it.uri } + listOfNotNull(timeline.music) +
+            timeline.layers.map { it.uri }.filterNot { it.startsWith("sticker:") }
+        used.forEach {
             names.getOrPut(it) { "media_${names.size}" }
         }
         val portable = timeline.copy(
             clips = timeline.clips.map { it.copy(uri = names.getValue(it.uri)) },
             music = timeline.music?.let { names.getValue(it) },
+            layers = timeline.layers.map { it.copy(uri = names[it.uri] ?: it.uri) },
         )
         ZipOutputStream(out).use { zip ->
             zip.putNextEntry(ZipEntry("project.json"))
@@ -77,6 +80,9 @@ object Drafts {
         val timeline = portable.copy(
             clips = portable.clips.map { it.copy(uri = local(it.uri)) },
             music = portable.music?.let(::local),
+            layers = portable.layers.map {
+                if (it.uri.startsWith("sticker:")) it else it.copy(uri = local(it.uri))
+            },
         )
         save(context, id, timeline)
         return Draft(id, System.currentTimeMillis(), timeline)
@@ -84,7 +90,18 @@ object Drafts {
 
     private fun toJson(t: Timeline) = JSONObject()
         .put("nextId", t.nextId).put("ratio", t.ratio).put("resolution", t.resolution)
-        .put("beats", JSONArray(t.beats)).put("music", t.music ?: "").put("fps", t.fps).put("bitrate", t.bitrateMbps.toDouble())
+        .put("beats", JSONArray(t.beats))
+        .put("layers", JSONArray(t.layers.map { l ->
+            JSONObject()
+                .put("id", l.id).put("uri", l.uri).put("video", l.isVideo).put("start", l.startMs)
+                .put("length", l.durationMs).put("x", l.x.toDouble()).put("y", l.y.toDouble())
+                .put("scale", l.scale.toDouble()).put("opacity", l.opacity.toDouble())
+                .put("mask", l.mask).put("chroma", l.chroma)
+                .put("keys", JSONArray(l.keys.map { k ->
+                    JSONObject().put("at", k.atMs).put("x", k.x.toDouble()).put("y", k.y.toDouble())
+                        .put("scale", k.scale.toDouble())
+                }))
+        })).put("music", t.music ?: "").put("fps", t.fps).put("bitrate", t.bitrateMbps.toDouble())
         .put("clips", JSONArray(t.clips.map { c ->
             JSONObject()
                 .put("id", c.id).put("uri", c.uri).put("source", c.sourceDurationMs)
@@ -102,6 +119,20 @@ object Drafts {
         }))
 
     private fun JSONObject.float(key: String) = getDouble(key).toFloat()
+
+    private fun readLayers(array: JSONArray?): List<Layer> = List(array?.length() ?: 0) { i ->
+        val l = array!!.getJSONObject(i)
+        val keys = l.getJSONArray("keys")
+        Layer(
+            l.getLong("id"), l.getString("uri"), l.getBoolean("video"), l.getLong("start"),
+            l.getLong("length"), l.float("x"), l.float("y"), l.float("scale"), l.float("opacity"),
+            l.getString("mask"), l.getString("chroma"),
+            List(keys.length()) {
+                val k = keys.getJSONObject(it)
+                Key(k.getLong("at"), k.float("x"), k.float("y"), k.float("scale"))
+            },
+        )
+    }
 
     private fun fromJson(o: JSONObject): Timeline {
         val array = o.getJSONArray("clips")
@@ -124,6 +155,7 @@ object Drafts {
             clips, o.getLong("nextId"), o.getString("ratio"), o.getInt("resolution"),
             o.getString("music").ifEmpty { null }, o.getInt("fps"), o.float("bitrate"),
             o.optJSONArray("beats")?.let { a -> List(a.length()) { a.getLong(it) } }.orEmpty(),
+            readLayers(o.optJSONArray("layers")),
         )
     }
 }

@@ -683,6 +683,77 @@ class EditorTest {
         near(6000, Movie(exportTo("moved.mp4")).durationMs, 300)
     }
 
+    private fun addLayerFrom(name: String) {
+        val file = File(app.cacheDir, name)
+        instrumentation.context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
+        Intents.intending(anyIntent()).respondWith(
+            Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+        )
+        val before = vm.timeline.layers.size
+        tap("addLayer")
+        ui.waitUntil(10_000) { vm.timeline.layers.size == before + 1 }
+    }
+
+    @Test fun photoLayerMaskChromaOpacityAndTime() {
+        import()
+        only(0)
+        tap("layers")
+        addLayerFrom("green.png")
+        slide("layerScale", 0.5f)
+        scrub(500)
+        isColour(onScreen(), false, true, false)
+        shot("24-layer")
+        var m = Movie(exportTo("layer.mp4"))
+        assertTrue("layer missing", Color.green(m.at(1000)) > 150 && Color.red(m.at(1000)) < 90)
+        assertTrue("layer too big", Color.red(m.at(1000, 0.1f, 0.5f)) > 180)
+        tap("mask-circle")
+        m = Movie(exportTo("circle.mp4"))
+        assertTrue("circle lost its middle", Color.green(m.at(1000)) > 150)
+        // Just inside the corner of the layer's box, outside the circle.
+        assertTrue("corner not masked", Color.red(m.at(1000, 0.27f, 0.27f)) > 180)
+        tap("mask-none"); tap("chroma-green")
+        m = Movie(exportTo("chroma.mp4"))
+        assertTrue("green not removed", Color.red(m.at(1000)) > 180 && Color.green(m.at(1000)) < 90)
+        tap("chroma-none"); slide("layerOpacity", 0.5f)
+        m = Movie(exportTo("half.mp4"))
+        val mixed = m.at(1000)
+        assertTrue("not half see-through", Color.red(mixed) in 60..220 && Color.green(mixed) in 40..200)
+        slide("layerOpacity", 1f)
+        scrub(1000); tap("startHere")
+        m = Movie(exportTo("timed.mp4"))
+        assertTrue("showed too early", Color.green(m.at(300)) < 90)
+        assertTrue("missing later", Color.green(m.at(2000)) > 150)
+        tap("removeLayer")
+        assertTrue(vm.timeline.layers.isEmpty())
+    }
+
+    @Test fun videoLayerStickerAndKeyframes() {
+        import()
+        only(0)
+        tap("layers")
+        addLayerFrom("blue.mp4")
+        var m = Movie(exportTo("pip.mp4"))
+        assertTrue("video layer missing", Color.blue(m.at(1000)) > 150)
+        assertTrue("main video hidden", Color.red(m.at(1000, 0.1f, 0.1f)) > 180)
+        scrub(0); slide("layerX", -0.6f); tap("keyframe")
+        scrub(2000); slide("layerX", 0.6f)
+        assertEquals(2, vm.timeline.layers.single().keys.size)
+        m = Movie(exportTo("moving.mp4"))
+        assertTrue("should start on the left", Color.blue(m.at(0, 0.2f)) > 150 && Color.blue(m.at(0, 0.8f)) < 90)
+        assertTrue("should end on the right", Color.blue(m.at(2500, 0.8f)) > 150 && Color.blue(m.at(2500, 0.2f)) < 90)
+        tap("removeLayer")
+        scrub(0); tap("sticker-star")
+        shot("25-sticker")
+        m = Movie(exportTo("sticker.mp4"))
+        val f = m.frame(1000)
+        var yellow = 0
+        for (x in 0 until f.width step 2) for (y in 0 until f.height step 2) {
+            val p = f.getPixel(x, y)
+            if (Color.red(p) > 180 && Color.green(p) > 140 && Color.blue(p) < 110) yellow++
+        }
+        assertTrue("no star: $yellow", yellow > 100)
+    }
+
     @Test fun mutedClipsExportSilent() {
         import()
         val loud = loudest(exportTo("loud.mp4"))

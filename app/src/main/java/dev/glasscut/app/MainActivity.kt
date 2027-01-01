@@ -279,6 +279,7 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
                     }
                 }
             }
+            LayerTracks(vm)
         }
         Tools(vm) { if (timeline.music == null) musicPicker.launch("audio/*") else vm.setMusic(null) }
     }
@@ -290,6 +291,7 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
     val clip = vm.selected
     fun toggle(name: String) { panel = if (panel == name) "" else name }
     Column(Modifier.fillMaxWidth().glass().padding(vertical = 6.dp)) {
+        if (panel == "layers") LayerPanel(vm)
         if (clip != null) when (panel) {
             "speed" -> Panel {
                 listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f).forEach { s ->
@@ -416,6 +418,7 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
             Tool("flip", "Flip", Icons.Filled.Flip) { vm.edit { it.copy(flipped = !it.flipped) } }
             Tool("freeze", "Freeze", Icons.Filled.AcUnit, vm::freeze)
             Tool("canvas", "Canvas", Icons.Filled.AspectRatio) { toggle("canvas") }
+            Tool("layers", "Layers", Icons.Filled.Layers) { toggle("layers") }
             Tool("cover", "Cover", Icons.Filled.Image, vm::cover)
             Tool("package", "Save project", Icons.Filled.Archive, vm::packageProject)
             Tool("quality", "Quality", Icons.Filled.HighQuality) { toggle("quality") }
