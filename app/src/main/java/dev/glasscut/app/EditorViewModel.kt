@@ -244,6 +244,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     var lastCover: Uri? = null; private set
 
+    /** The clip whose incoming cut is being given a transition. */
+    var cutId by mutableStateOf<Long?>(null)
+
+    fun setTransition(kind: String) {
+        cutId?.let { id -> change(timeline.update(id) { it.copy(transition = kind) }) }
+    }
+
     var layerId by mutableStateOf<Long?>(null)
     val layer get() = timeline.layers.firstOrNull { it.id == layerId }
 

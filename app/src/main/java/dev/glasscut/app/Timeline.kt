@@ -33,6 +33,8 @@ data class Clip(
     val textPlace: String = "middle",
     val textColor: String = "white",
     val textFadeIn: Boolean = false,
+    /** How this clip takes over from the one before it; see [TRANSITIONS]. */
+    val transition: String = "none",
 ) {
     /** Stretches of the source that each play at one speed. */
     fun segments(): List<Segment> {
@@ -143,6 +145,31 @@ data class Timeline(
         return fadeDarkness(positionMs - startOf(i), clips[i].durationMs)
     }
 
+    /** The transition showing at [positionMs], or null when the picture is just the clip. */
+    fun transitionAt(positionMs: Long): Transition? {
+        val i = indexAt(positionMs)
+        return if (i < 0) null else transitionIn(i, positionMs - startOf(i))
+    }
+
+    /** [transitionAt] for a moment [localMs] into the clip at [index]. */
+    fun transitionIn(index: Int, localMs: Long): Transition? {
+        val clip = clips[index]
+        val kind = clip.transition
+        if (index > 0 && kind != "none") {
+            val length = if (kind in DIPS) TRANSITION_MS / 2 else TRANSITION_MS
+            if (localMs < length) {
+                return Transition(kind, (localMs.toFloat() / length).coerceIn(0f, 1f), index - 1)
+            }
+        }
+        // A dip starts before the cut: the outgoing clip goes to the colour first.
+        val next = clips.getOrNull(index + 1)?.transition
+        val left = clip.durationMs - localMs
+        if (next != null && next in DIPS && left < TRANSITION_MS / 2) {
+            return Transition(next, (left.toFloat() / (TRANSITION_MS / 2)).coerceIn(0f, 1f), index)
+        }
+        return null
+    }
+
     /** Timeline time at which the clip at [index] begins. */
     fun startOf(index: Int): Long = clips.take(index).sumOf { it.durationMs }
 
@@ -170,7 +197,7 @@ data class Timeline(
         val clip = clips[i]
         val at = sourceTimeAt(i, positionMs)
         if (!canCut(clip, at)) return this
-        val parts = listOf(clip.part(clip.startMs, at), clip.part(at, clip.endMs).copy(id = nextId))
+        val parts = listOf(clip.part(clip.startMs, at), clip.part(at, clip.endMs).copy(id = nextId, transition = "none"))
         return copy(clips = clips.take(i) + parts + clips.drop(i + 1), nextId = nextId + 1)
     }
 
@@ -253,6 +280,24 @@ fun beatCut(sources: List<Pair<String, Long>>, beats: List<Long>, songMs: Long, 
 }
 
 const val FADE_MS = 500L
+
+const val TRANSITION_MS = 500L
+
+/** Key to label, in the order offered. */
+val TRANSITIONS = listOf(
+    "none" to "None", "dissolve" to "Dissolve", "black" to "Fade black", "white" to "Fade white",
+    "slide" to "Slide", "wipe" to "Wipe", "zoom" to "Zoom",
+)
+
+private val DIPS = setOf("black", "white")
+
+/**
+ * One moment of a transition. [progress] runs from 0, where the old picture or the colour hides
+ * everything, to 1, where only the clip shows. [from] is the clip whose last frame is drawn.
+ */
+data class Transition(val kind: String, val progress: Float, val from: Int) {
+    val opacity: Float get() = if (kind == "slide" || kind == "wipe") 1f else 1f - progress
+}
 
 /** Finds sudden jumps in loudness. [levels] holds one peak per [windowMs]. */
 fun findBeats(levels: List<Int>, windowMs: Long): List<Long> {

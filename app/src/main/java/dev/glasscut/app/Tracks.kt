@@ -165,6 +165,23 @@ fun Tracks(
                         }
                     }
                 }
+                // The button on each cut, where a transition is chosen.
+                for (i in 1 until timeline.clips.size) {
+                    val clip = timeline.clips[i]
+                    Box(
+                        Modifier.offset(x = start + (dpPerMs * timeline.startOf(i)).dp - 11.dp).zIndex(2f)
+                            .size(22.dp, 20.dp).clip(RoundedCornerShape(4.dp))
+                            .background(if (clip.transition == "none") Color(0xFFDDDDDD) else Color.White)
+                            .border(1.dp, Color.Black, RoundedCornerShape(4.dp))
+                            .clickable { vm.cutId = clip.id; open("transition") }.testTag("cut$i"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (clip.transition == "none") Icons.Filled.Add else Icons.Filled.SwapHoriz,
+                            "Transition", Modifier.size(16.dp), tint = Color.Black,
+                        )
+                    }
+                }
                 Box(
                     Modifier.offset(x = start + length + 8.dp).size(MAIN).clip(RoundedCornerShape(8.dp))
                         .background(Color.White.copy(alpha = 0.12f)).clickable(onClick = pick).testTag("addEnd"),

@@ -118,6 +118,7 @@ class EditorTest {
         tag in listOf("words", "setText", "textFadeIn") || tag.startsWith("textSize") ||
             tag.startsWith("place-") || tag.startsWith("color-") -> "text"
         tag.startsWith("ratio") -> "canvas"
+        tag.startsWith("tr-") -> "cut1"
         tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
         tag == "package" -> "project"
         tag in listOf("addMusic", "removeMusic", "beat", "autoBeats") -> "music"
@@ -173,7 +174,7 @@ class EditorTest {
         val node = ui.onNodeWithTag(tag)
         bring(tag, node)
         // Things on the timeline may have slid off the screen; press them where they are.
-        if (tag.startsWith("clip") || tag.startsWith("layer") && tag != "layerX" ||
+        if (tag.startsWith("clip") || tag.startsWith("cut") || tag.startsWith("layer") && tag != "layerX" ||
             tag in listOf("add", "music", "text", "layers", "cover", "muteAll")
         ) node.performSemanticsAction(SemanticsActions.OnClick) else node.performClick()
         ui.waitForIdle()
@@ -734,6 +735,59 @@ class EditorTest {
         val middle = picture.getPixel(picture.width / 2, picture.height / 2)
         assertTrue("saved the wrong moment", Color.blue(middle) > 180 && Color.red(middle) < 80)
         ui.onNodeWithTag("captureBack").performClick()
+    }
+
+    @Test fun transitionsShowInPreviewAndExport() {
+        import()
+        tap("cut1"); tap("tr-dissolve")
+        assertEquals("dissolve", vm.timeline.clips[1].transition)
+        tap("done")
+        scrub(3250)
+        Thread.sleep(1500)
+        val mixed = onScreen()
+        assertTrue("not mixed: ${Integer.toHexString(mixed)}", Color.red(mixed) in 60..200 && Color.blue(mixed) in 60..200)
+        shot("30-dissolve")
+
+        fun render(kind: String): Movie {
+            tap("cut1"); tap("tr-$kind"); tap("done")
+            tap("export")
+            return Movie(exportTo("tr-$kind.mp4"))
+        }
+        fun seen(movie: Movie, ms: Long, x: Float = 0.5f) = movie.at(ms, x).let {
+            Triple(Color.red(it), Color.green(it), Color.blue(it))
+        }
+        render("dissolve").let {
+            near(6000, it.durationMs, 250)
+            val (r, _, b) = seen(it, 3250)
+            assertTrue("dissolve $r $b", r in 60..200 && b in 60..200)
+            isColour(it.at(2800), true, false, false)
+            isColour(it.at(3700), false, false, true)
+        }
+        render("black").let {
+            val (r, _, b) = seen(it, 3010)
+            assertTrue("black dip $r $b", r < 60 && b < 60)
+            isColour(it.at(2500), true, false, false)
+            isColour(it.at(3500), false, false, true)
+        }
+        render("white").let {
+            val (r, g, b) = seen(it, 3010)
+            assertTrue("white dip $r $g $b", r > 190 && g > 190 && b > 190)
+        }
+        // Half way, the old red picture has slid left, or been wiped from the left.
+        render("slide").let {
+            isColour(it.at(3250, 0.25f), true, false, false)
+            isColour(it.at(3250, 0.75f), false, false, true)
+        }
+        render("wipe").let {
+            isColour(it.at(3250, 0.25f), false, false, true)
+            isColour(it.at(3250, 0.75f), true, false, false)
+        }
+        render("zoom").let {
+            val (r, _, b) = seen(it, 3250)
+            assertTrue("zoom $r $b", r in 60..200 && b in 60..200)
+        }
+        tap("undo")
+        assertEquals("wipe", vm.timeline.clips[1].transition)
     }
 
     @Test fun voiceAndSpeedCurve() {

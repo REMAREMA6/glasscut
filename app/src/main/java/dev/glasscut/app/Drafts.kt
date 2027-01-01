@@ -116,6 +116,7 @@ object Drafts {
                 .put("pitch", c.pitch.toDouble()).put("curve", JSONArray(c.curve.map { it.toDouble() }))
                 .put("textSize", c.textSize).put("textPlace", c.textPlace)
                 .put("textColor", c.textColor).put("textFadeIn", c.textFadeIn)
+                .put("transition", c.transition)
         }))
 
     private fun JSONObject.float(key: String) = getDouble(key).toFloat()
@@ -149,6 +150,7 @@ object Drafts {
                 c.optJSONArray("curve")?.let { a -> List(a.length()) { a.getDouble(it).toFloat() } }.orEmpty(),
                 c.optInt("textSize", 1), c.optString("textPlace", "middle"),
                 c.optString("textColor", "white"), c.optBoolean("textFadeIn"),
+                c.optString("transition", "none"),
             )
         }
         return Timeline(
