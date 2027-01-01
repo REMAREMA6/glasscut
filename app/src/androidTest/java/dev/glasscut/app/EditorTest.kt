@@ -141,6 +141,8 @@ class EditorTest {
     private fun bring(tag: String, node: SemanticsNodeInteraction) {
         val inPanel = ui.onAllNodes(hasTestTag(tag) and hasAnyAncestor(hasTestTag("panelScroll")))
             .fetchSemanticsNodes().isNotEmpty()
+        fun say(line: String) = android.util.Log.e("BRING", "$tag $line")
+        say("inPanel=$inPanel")
         if (inPanel) {
             val panel = ui.onNodeWithTag("panelScroll")
             for (attempt in 1..10) {
@@ -148,6 +150,9 @@ class EditorTest {
                 val target = node.fetchSemanticsNode()
                 val top = target.positionInRoot.y
                 val below = top + target.size.height > view.bottom + 1
+                val axis = panel.fetchSemanticsNode().config
+                    .getOrNull(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)
+                say("try $attempt top=$top height=${target.size.height} view=$view at=${axis?.value?.invoke()} max=${axis?.maxValue?.invoke()}")
                 if (!below && top >= view.top - 1) break
                 // Starts at the left edge, over the labels, so no slider is caught.
                 panel.performTouchInput {
@@ -158,6 +163,7 @@ class EditorTest {
             }
         }
         // Whatever is left is a row that scrolls sideways.
+        say("scrollTo")
         runCatching { node.performScrollTo() }
     }
 
