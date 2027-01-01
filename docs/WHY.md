@@ -19,3 +19,9 @@ GlassCut's project files are open so that this loop works:
 - It holds every edit, so nothing about a choice is lost.
 - A project file written outside the app opens in it and stays editable.
 - It looks and works like VN, so there is nothing new to learn. Only the look differs: black and white glass.
+
+## No AI inside the app
+
+Decided by Victor, 1 January 2027: GlassCut is a video editor. The AI works outside it, by building the project file; Victor imports it, finishes by hand and exports. If something is wrong, he shares the project file back and says what to do.
+
+So VN's AI-powered tools are left out.
