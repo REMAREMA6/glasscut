@@ -11,7 +11,9 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.espresso.intent.Intents
@@ -39,6 +41,43 @@ class EditorTest {
     private val vm get() = ui.activity.editor
     private val shots by lazy { File(app.getExternalFilesDir(null), "shots").apply { mkdirs() } }
 
+    private var watchdog: Thread? = null
+
+    /** If a test is still going near its time limit, record what every thread is stuck on. */
+    @Before fun watch() {
+        watchdog = Thread {
+            try {
+                Thread.sleep(150_000)
+            } catch (e: InterruptedException) {
+                return@Thread
+            }
+            fun log(line: String) = android.util.Log.e("HANG", line)
+            val queue = androidx.test.espresso.IdlingRegistry.getInstance().resources
+            repeat(3) {
+                queue.forEach { log("resource ${it.name} idle=${it.isIdleNow}") }
+                androidx.compose.runtime.Recomposer.runningRecomposers.value.forEach {
+                    log("recomposer pending=${it.hasPendingWork} changes=${it.changeCount}")
+                }
+                android.os.Looper.getMainLooper().dump(android.util.LogPrinter(android.util.Log.ERROR, "HANG"), "q ")
+                log("clock ${ui.mainClock.currentTime}")
+                fun views(view: android.view.View) {
+                    if (view is androidx.compose.ui.platform.ViewRootForTest) {
+                        log("root pendingMeasure=${view.hasPendingMeasureOrLayout} layoutRequested=${view.isLayoutRequested} dirty=${view.isDirty}")
+                    }
+                    if (view is android.view.ViewGroup) for (i in 0 until view.childCount) views(view.getChildAt(i))
+                }
+                views(ui.activity.window.decorView)
+                Thread.sleep(3_000)
+            }
+            val bitmap = instrumentation.uiAutomation.takeScreenshot()
+            File(shots, "hang-${System.currentTimeMillis()}.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }.apply { isDaemon = true; start() }
+    }
+
+    @After fun stopWatching() {
+        watchdog?.interrupt()
+    }
+
     @Before fun stubPicker() {
         // Two 3 second clips: pure red then pure blue, each with a tone.
         val uris = listOf("red.mp4", "blue.mp4").map { name ->
@@ -65,10 +104,78 @@ class EditorTest {
         File(shots, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun tap(tag: String) {
-        val node = ui.onNodeWithTag(tag)
+    private fun exists(tag: String) = ui.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    /** The tool that has to be opened before [tag] can be seen. */
+    private fun parentOf(tag: String): String? = when {
+        tag.startsWith("trim") && tag != "trim" -> "trim"
+        tag.startsWith("speed") && tag != "speed" || tag.startsWith("curve") || tag == "noCurve" -> "speed"
+        tag.startsWith("pitch") -> "voice"
+        tag == "mute" || tag.startsWith("volume") && tag != "volume" -> "volume"
+        tag == "pictureFade" || tag == "soundFade" -> "fade"
+        tag.startsWith("filter-") || tag in listOf("brightness", "contrast", "saturation") -> "filter"
+        tag.startsWith("crop") && tag != "crop" -> "crop"
+        tag in listOf("words", "setText", "textFadeIn") || tag.startsWith("textSize") ||
+            tag.startsWith("place-") || tag.startsWith("color-") -> "text"
+        tag.startsWith("ratio") -> "canvas"
+        tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
+        tag == "package" -> "project"
+        tag in listOf("addMusic", "removeMusic", "beat", "autoBeats") -> "music"
+        tag == "addLayer" || tag == "removeLayer" -> "layers"
+        tag.startsWith("sticker-") || tag.startsWith("mask-") || tag.startsWith("chroma-") -> "layers"
+        tag in listOf("keyframe", "startHere", "endHere") -> "layers"
+        else -> null
+    }
+
+    /** Opens whatever holds [tag]; anything outside a panel needs the panel closed first. */
+    private fun reveal(tag: String) {
+        val parent = parentOf(tag)
+        if (tag == "done" || parent != null && exists(tag)) return
+        if (exists("done")) { ui.onNodeWithTag("done").performClick(); ui.waitForIdle() }
+        parent?.let { tap(it) }
+    }
+
+    /**
+     * Scrolls to [node]. Panels that scroll up and down are swiped with a finger, as a person would:
+     * the test library's own scroll never settles there.
+     */
+    private fun bring(tag: String, node: SemanticsNodeInteraction) {
+        val inPanel = ui.onAllNodes(hasTestTag(tag) and hasAnyAncestor(hasTestTag("panelScroll")), useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty()
+        fun say(line: String) = android.util.Log.e("BRING", "$tag $line")
+        say("inPanel=$inPanel")
+        if (inPanel) {
+            val panel = ui.onNodeWithTag("panelScroll", useUnmergedTree = true)
+            for (attempt in 1..10) {
+                val view = panel.fetchSemanticsNode().boundsInRoot
+                val target = node.fetchSemanticsNode()
+                val top = target.positionInRoot.y
+                val below = top + target.size.height > view.bottom + 1
+                val axis = panel.fetchSemanticsNode().config
+                    .getOrNull(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)
+                say("try $attempt top=$top height=${target.size.height} view=$view at=${axis?.value?.invoke()} max=${axis?.maxValue?.invoke()}")
+                if (!below && top >= view.top - 1) break
+                // Starts at the left edge, over the labels, so no slider is caught.
+                panel.performTouchInput {
+                    val from = Offset(24f, height * if (below) 0.8f else 0.2f)
+                    swipe(from, Offset(24f, height * if (below) 0.35f else 0.65f), 600)
+                }
+                ui.waitForIdle()
+            }
+        }
+        // Whatever is left is a row that scrolls sideways.
+        say("scrollTo")
         runCatching { node.performScrollTo() }
-        node.performClick()
+    }
+
+    private fun tap(tag: String) {
+        reveal(tag)
+        val node = ui.onNodeWithTag(tag)
+        bring(tag, node)
+        // Things on the timeline may have slid off the screen; press them where they are.
+        if (tag.startsWith("clip") || tag.startsWith("layer") && tag != "layerX" ||
+            tag in listOf("add", "music", "text", "layers", "cover", "muteAll")
+        ) node.performSemanticsAction(SemanticsActions.OnClick) else node.performClick()
         ui.waitForIdle()
     }
 
@@ -114,10 +221,13 @@ class EditorTest {
         tap("mute")
         assertEquals(1, vm.timeline.clips.count { it.muted })
         val before = vm.timeline.clips.map { it.id }
-        tap("moveRight")
-        tap("moveLeft")
-        tap("moveLeft")
-        assertTrue(before != vm.timeline.clips.map { it.id })
+        tap("muteAll")
+        assertTrue(vm.timeline.clips.all { it.muted })
+        tap("muteAll")
+        assertTrue(vm.timeline.clips.none { it.muted })
+        assertEquals(before, vm.timeline.clips.map { it.id })
+        tap("nextCut")
+        tap("prevCut")
         tap("add")
         ui.waitUntil(10_000) { vm.timeline.clips.size == 5 }
         shot("04-added")
@@ -216,7 +326,7 @@ class EditorTest {
     }
 
     private fun exportTo(name: String): File {
-        tap("export")
+        tap("exportGo")
         ui.waitUntil(120_000) { !vm.exporting }
         val uri = requireNotNull(vm.lastExport) { "export failed: ${vm.message}" }
         val copy = File(app.getExternalFilesDir(null), name)
@@ -285,7 +395,7 @@ class EditorTest {
         val inverted = m.at(4000)
         assertTrue("inverted blue should be yellow", Color.red(inverted) > 180 && Color.blue(inverted) < 80)
         tap("filter-none")
-        tap("adjust")
+        reveal("brightness")
         ui.onNodeWithTag("brightness").performSemanticsAction(SemanticsActions.SetProgress) { it(0.5f) }
         shot("07-adjust")
         m = Movie(exportTo("bright.mp4"))
@@ -295,7 +405,7 @@ class EditorTest {
     @Test fun textAndFadeShowInTheExport() {
         import()
         tap("text"); type("words", "HELLO"); tap("setText")
-        tap("fade")
+        tap("pictureFade")
         scrub(1500)
         ui.onNodeWithTag("caption").assertExists()
         shot("08-text")
@@ -340,13 +450,13 @@ class EditorTest {
         Intents.intending(hasAction(Intent.ACTION_GET_CONTENT)).respondWith(
             Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(song)))
         )
-        tap("music")
+        tap("addMusic")
         ui.waitUntil(10_000) { vm.timeline.music != null }
         shot("10-music")
         val file = exportTo("music.mp4")
         assertTrue("music missing", loudest(file) > 1000)
         near(6000, Movie(file).durationMs, 300)
-        tap("music")
+        tap("removeMusic")
         assertTrue(vm.timeline.music == null)
     }
 
@@ -417,8 +527,10 @@ class EditorTest {
     }
 
     private fun slide(tag: String, value: Float) {
+        if (tag.startsWith("layer") && !exists(tag)) tap("layers")
+        if (tag.startsWith("crop")) reveal(tag)
         val node = ui.onNodeWithTag(tag)
-        runCatching { node.performScrollTo() }
+        bring(tag, node)
         node.performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
         ui.waitForIdle()
     }
@@ -485,7 +597,7 @@ class EditorTest {
         var file = exportTo("fps-source.mp4")
         val all = frameCount(file)
         assertTrue("60 fps source kept, got $all frames", all in 165..185)
-        tap("quality"); tap("fps30")
+        tap("fps30")
         shot("17-quality")
         val half = frameCount(exportTo("fps30.mp4"))
         assertTrue("30 fps, got $half frames", half in 80..100)
@@ -499,7 +611,7 @@ class EditorTest {
     @Test fun projectsAreSavedAndReopen() {
         File(app.filesDir, "drafts").deleteRecursively()
         import()
-        tap("clip0"); tap("flip"); tap("fade")
+        tap("clip0"); tap("flip"); tap("pictureFade")
         val edited = vm.timeline
         assertEquals(edited, Drafts.list(app).single().timeline)
         tap("home")
@@ -566,7 +678,7 @@ class EditorTest {
         tap("voice"); tap("pitch1.5")
         val high = pitchOf(exportTo("voice-high.mp4"))
         near(660, high.toLong(), 45)
-        tap("pitch1.0"); tap("curve")
+        tap("pitch1.0"); tap("speed")
         slide("curve2", 4f); slide("curve3", 4f); slide("curve4", 4f)
         assertTrue(vm.timeline.durationMs < 2200)
         shot("19-curve")
@@ -600,7 +712,7 @@ class EditorTest {
 
     @Test fun beatsAndTimelineZoom() {
         import()
-        scrub(1000); tap("beats"); tap("beat")
+        scrub(1000); tap("beat")
         assertEquals(listOf(1000L), vm.timeline.beats)
         tap("beat")
         assertTrue(vm.timeline.beats.isEmpty())
@@ -609,7 +721,7 @@ class EditorTest {
         Intents.intending(hasAction(Intent.ACTION_GET_CONTENT)).respondWith(
             Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(click)))
         )
-        tap("music")
+        tap("addMusic")
         ui.waitUntil(10_000) { vm.timeline.music != null }
         tap("autoBeats")
         ui.waitUntil(30_000) { !vm.busy && vm.timeline.beats.isNotEmpty() }
@@ -617,15 +729,21 @@ class EditorTest {
         assertEquals("beats: $beats", 8, beats.size)
         beats.forEachIndexed { i, at -> near(500L * i, at, 80) }
         shot("21-beats")
-        scrub(1000); tap("forward")
-        assertEquals(1050L, vm.playheadMs)
-        tap("back"); tap("back")
-        assertEquals(950L, vm.playheadMs)
+        tap("done")
         fun width() = ui.onNodeWithTag("clip0").fetchSemanticsNode().size.width
         val narrow = width()
-        repeat(4) { tap("zoomTimeline") }
-        near(narrow * 30L, width().toLong(), 40)
-        shot("22-timeline-30x")
+        ui.onNodeWithTag("scrub").performTouchInput {
+            val step = Offset(width / 10f, 0f)
+            pinch(center - step, center - step * 4f, center + step, center + step * 4f)
+        }
+        ui.waitForIdle()
+        assertTrue("pinch did not zoom: $narrow to ${width()}", width() > narrow * 2)
+        shot("22-timeline-zoomed")
+        // Sliding the timeline moves through the video.
+        scrub(3000)
+        ui.onNodeWithTag("scrub").performTouchInput { swipe(center, center.copy(x = center.x + width / 4f), 500) }
+        ui.waitForIdle()
+        assertTrue("sliding did not go back: ${vm.playheadMs}", vm.playheadMs < 2900)
     }
 
     @Test fun dragToTrimAndReorder() {
@@ -647,7 +765,7 @@ class EditorTest {
         ui.onNodeWithTag("clip0").performTouchInput {
             down(center)
             advanceEventTime(1200)
-            repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(tile / 10 * 1.2f, 0f)) }
+            repeat(10) { moveBy(Offset(tile / 10 * 1.2f, 0f)) }
             up()
         }
         ui.waitForIdle()
@@ -683,6 +801,79 @@ class EditorTest {
         near(6000, Movie(exportTo("moved.mp4")).durationMs, 300)
     }
 
+    private fun addLayerFrom(name: String) {
+        val file = File(app.cacheDir, name)
+        instrumentation.context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
+        Intents.intending(anyIntent()).respondWith(
+            Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+        )
+        val before = vm.timeline.layers.size
+        tap("addLayer")
+        ui.waitUntil(10_000) { vm.timeline.layers.size == before + 1 }
+    }
+
+    @Test fun photoLayerMaskChromaOpacityAndTime() {
+        import()
+        only(0)
+        scrub(0)
+        tap("layers")
+        addLayerFrom("green.png")
+        slide("layerScale", 0.5f)
+        scrub(500)
+        isColour(onScreen(), false, true, false)
+        shot("24-layer")
+        var m = Movie(exportTo("layer.mp4"))
+        assertTrue("layer missing", Color.green(m.at(1000)) > 150 && Color.red(m.at(1000)) < 90)
+        assertTrue("layer too big", Color.red(m.at(1000, 0.1f, 0.5f)) > 180)
+        tap("mask-circle")
+        m = Movie(exportTo("circle.mp4"))
+        assertTrue("circle lost its middle", Color.green(m.at(1000)) > 150)
+        // Just inside the corner of the layer's box, outside the circle.
+        assertTrue("corner not masked", Color.red(m.at(1000, 0.27f, 0.27f)) > 180)
+        tap("mask-none"); tap("chroma-green")
+        m = Movie(exportTo("chroma.mp4"))
+        assertTrue("green not removed", Color.red(m.at(1000)) > 180 && Color.green(m.at(1000)) < 90)
+        tap("chroma-none"); slide("layerOpacity", 0.5f)
+        m = Movie(exportTo("half.mp4"))
+        val mixed = m.at(1000)
+        assertTrue("not half see-through", Color.red(mixed) in 60..220 && Color.green(mixed) in 40..200)
+        slide("layerOpacity", 1f)
+        scrub(1000); tap("startHere")
+        m = Movie(exportTo("timed.mp4"))
+        assertTrue("showed too early", Color.green(m.at(300)) < 90)
+        assertTrue("missing later", Color.green(m.at(2000)) > 150)
+        tap("removeLayer")
+        assertTrue(vm.timeline.layers.isEmpty())
+    }
+
+    @Test fun videoLayerStickerAndKeyframes() {
+        import()
+        only(0)
+        scrub(0)
+        tap("layers")
+        addLayerFrom("blue.mp4")
+        var m = Movie(exportTo("pip.mp4"))
+        assertTrue("video layer missing", Color.blue(m.at(1000)) > 150)
+        assertTrue("main video hidden", Color.red(m.at(1000, 0.1f, 0.1f)) > 180)
+        scrub(0); slide("layerX", -0.6f); tap("keyframe")
+        scrub(2000); slide("layerX", 0.6f)
+        assertEquals(2, vm.timeline.layers.single().keys.size)
+        m = Movie(exportTo("moving.mp4"))
+        assertTrue("should start on the left", Color.blue(m.at(0, 0.2f)) > 150 && Color.blue(m.at(0, 0.8f)) < 90)
+        assertTrue("should end on the right", Color.blue(m.at(2500, 0.8f)) > 150 && Color.blue(m.at(2500, 0.2f)) < 90)
+        tap("removeLayer")
+        scrub(0); tap("sticker-star")
+        shot("25-sticker")
+        m = Movie(exportTo("sticker.mp4"))
+        val f = m.frame(1000)
+        var yellow = 0
+        for (x in 0 until f.width step 2) for (y in 0 until f.height step 2) {
+            val p = f.getPixel(x, y)
+            if (Color.red(p) > 180 && Color.green(p) > 140 && Color.blue(p) < 110) yellow++
+        }
+        assertTrue("no star: $yellow", yellow > 100)
+    }
+
     @Test fun mutedClipsExportSilent() {
         import()
         val loud = loudest(exportTo("loud.mp4"))
@@ -698,7 +889,16 @@ class EditorTest {
         // red 3s + blue 3s  ->  blue at 2x (1.5s) then the first 1s of red
         scrub(1000); tap("trimEnd")
         tap("clip1"); tap("speed"); tap("speed2.0")
-        tap("moveLeft")
+        // Hold the second clip and slide it in front of the first.
+        tap("done")
+        ui.onNodeWithTag("clip1").performTouchInput {
+            down(center)
+            advanceEventTime(900)
+            repeat(10) { moveBy(Offset(-width / 10f, 0f)) }
+            up()
+        }
+        ui.waitForIdle()
+        assertTrue("clips did not swap", vm.timeline.clips.first().speed == 2f)
         near(2500, vm.timeline.durationMs)
         val copy = exportTo("export.mp4")
         shot("05-exported")

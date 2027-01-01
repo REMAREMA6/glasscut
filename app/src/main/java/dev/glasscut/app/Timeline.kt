@@ -113,7 +113,17 @@ data class Timeline(
     val bitrateMbps: Float = 0f,
     /** Marked beats, in timeline milliseconds, in order. */
     val beats: List<Long> = emptyList(),
+    /** Drawn over the main track, later ones on top. */
+    val layers: List<Layer> = emptyList(),
 ) {
+    fun addLayer(uri: String, isVideo: Boolean, startMs: Long, lengthMs: Long): Timeline =
+        copy(layers = layers + Layer(nextId, uri, isVideo, startMs, lengthMs), nextId = nextId + 1)
+
+    fun updateLayer(id: Long, change: (Layer) -> Layer): Timeline =
+        copy(layers = layers.map { if (it.id == id) change(it) else it })
+
+    fun removeLayer(id: Long): Timeline = copy(layers = layers.filterNot { it.id == id })
+
     val durationMs: Long get() = clips.sumOf { it.durationMs }
 
     fun add(uri: String, sourceDurationMs: Long): Timeline =

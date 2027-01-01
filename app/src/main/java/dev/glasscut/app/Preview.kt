@@ -116,6 +116,7 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                     )
                 }
             }
+            LayerPreview(timeline, playheadMs, canvas.first, canvas.second)
             val dark = timeline.fadeAt(playheadMs)
             if (dark > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dark)))
             if (clip != null && clip.text.isNotBlank()) {

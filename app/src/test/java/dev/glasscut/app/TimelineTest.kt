@@ -77,4 +77,22 @@ class TimelineTest {
         assertEquals(1500L, cut.durationMs)
         assertEquals(3000L, cut.drag(1, -5000, 5000).durationMs)
     }
+
+    @Test fun keyframesMoveALayer() {
+        val layer = Layer(1, "a", false, 1000, 3000, x = -0.5f).toggleKey(1000).place(3000) { it.copy(x = 0.5f) }
+        assertEquals(2, layer.keys.size)
+        assertTrue(kotlin.math.abs(layer.poseAt(2000).x) < 0.01f)
+        assertEquals(0.5f, layer.poseAt(3500).x, 0.001f)
+    }
+
+    @Test fun colourRemovalAndMask() {
+        val pixels = intArrayOf(0xFF00C000.toInt(), 0xFFFF0000.toInt())
+        removeColour(pixels, "green")
+        assertEquals(0, pixels[0])
+        assertEquals(0xFFFF0000.toInt(), pixels[1])
+        val square = IntArray(100) { -1 }
+        applyMask(square, 10, 10, "circle")
+        assertEquals(0, square[0])
+        assertEquals(-1, square[55])
+    }
 }

@@ -178,6 +178,38 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     var lastCover: Uri? = null; private set
+
+    var layerId by mutableStateOf<Long?>(null)
+    val layer get() = timeline.layers.firstOrNull { it.id == layerId }
+
+    private fun newLayer(uri: String, isVideo: Boolean, lengthMs: Long) {
+        if (timeline.clips.isEmpty()) return
+        val start = playheadMs.coerceAtMost((timeline.durationMs - 500).coerceAtLeast(0))
+        val id = timeline.nextId
+        change(timeline.addLayer(uri, isVideo, start, lengthMs))
+        layerId = id
+    }
+
+    fun addLayerFile(uri: Uri) {
+        keepAccess(uri)
+        val type = getApplication<Application>().contentResolver.getType(uri)
+            ?: if (uri.toString().endsWith(".mp4")) "video/mp4" else "image/png"
+        if (type.startsWith("video/")) {
+            val length = durationOf(uri)
+            if (length > 0) newLayer(uri.toString(), true, length) else message = "Could not read that video"
+        } else newLayer(uri.toString(), false, 3000)
+    }
+
+    fun addSticker(emoji: String) = newLayer("sticker:$emoji", false, 3000)
+
+    fun editLayer(change: (Layer) -> Layer) {
+        layerId?.let { id -> change(timeline.updateLayer(id, change)) }
+    }
+
+    fun removeLayer() {
+        layerId?.let { change(timeline.removeLayer(it)) }
+        layerId = null
+    }
     var lastPackage: Uri? = null; private set
 
     fun moveTo(id: Long, index: Int) = change(timeline.moveTo(id, index))
@@ -293,6 +325,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun toggleMute() = onSelected { t, id -> t.update(id) { it.copy(muted = !it.muted) } }
+    /** The speaker before the timeline: silences every clip, or brings them all back. */
+    fun muteAll() {
+        val mute = !timeline.clips.all { it.muted }
+        change(timeline.copy(clips = timeline.clips.map { it.copy(muted = mute) }))
+    }
     fun undo() { history = history.undo(); settle(); save() }
     fun redo() { history = history.redo(); settle(); save() }
 

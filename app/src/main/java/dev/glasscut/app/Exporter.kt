@@ -21,6 +21,8 @@ import androidx.media3.common.audio.ChannelMixingAudioProcessor
 import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.effect.FrameDropEffect
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
@@ -32,6 +34,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.google.common.collect.ImmutableList
 import java.io.File
 import java.nio.ByteOrder
 
@@ -78,6 +81,7 @@ fun export(
     source = (source.first * (1f - first.cropLeft - first.cropRight)).toInt() to
         (source.second * (1f - first.cropTop - first.cropBottom)).toInt()
     val (width, height) = outputSize(source.first, source.second, timeline.ratio, timeline.resolution)
+    val pictures = timeline.layers.associateWith { LayerPictures(context, it) }
     // A speed curve becomes several short items, each at one speed.
     val items = timeline.clips.flatMap { clip ->
         var offset = 0L
@@ -95,6 +99,16 @@ fun export(
             video += clip.lookEffects()
             if (clip.zoom) video += Zoom(clip.durationMs, offset)
             video += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
+            val at = timeline.startOf(timeline.clips.indexOf(clip)) + offset
+            val seen = timeline.layers.filter {
+                it.startMs < at + segment.durationMs && it.startMs + it.durationMs > at
+            }
+            if (seen.isNotEmpty()) {
+                val overlays = seen.map<Layer, TextureOverlay> {
+                    LayerOverlay(it, pictures.getValue(it), at, width)
+                }
+                video += OverlayEffect(ImmutableList.copyOf(overlays))
+            }
             if (clip.text.isNotBlank()) video += textEffect(clip, height, offset)
             if (clip.fade) video += Fade(clip.durationMs, offset)
             offset += segment.durationMs
@@ -273,7 +287,11 @@ fun saveCover(context: Context, timeline: Timeline, positionMs: Long, onDone: (R
         startMs = at, endMs = at + Timeline.MIN_MS, curve = emptyList(), speed = 1f,
         fade = false, soundFade = false, zoom = false, textFadeIn = false,
     )
-    export(context, timeline.copy(clips = listOf(still), music = null, fps = 0), ::saveFrame, onDone)
+    export(context, timeline.copy(
+        clips = listOf(still), music = null, fps = 0,
+        // Layers keep the moment they had, moved so the still starts at zero.
+        layers = timeline.layers.map { it.copy(startMs = it.startMs - positionMs) },
+    ), ::saveFrame, onDone)
 }
 
 private fun saveFrame(context: Context, video: File): Uri {
