@@ -129,7 +129,7 @@ fun LayerPanel(vm: EditorViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
         if (it != null) vm.addLayerFile(it)
     }
-    Column(Modifier.heightIn(max = 190.dp).verticalScroll(rememberScrollState())) {
+    Column(Modifier.heightIn(max = 190.dp).testTag("panelScroll").verticalScroll(rememberScrollState())) {
         Choices {
             Choice("addLayer", "Add photo or video") {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))

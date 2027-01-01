@@ -134,10 +134,37 @@ class EditorTest {
         parent?.let { tap(it) }
     }
 
+    /**
+     * Scrolls to [node]. Panels that scroll up and down are swiped with a finger, as a person would:
+     * the test library's own scroll never settles there.
+     */
+    private fun bring(tag: String, node: SemanticsNodeInteraction) {
+        val inPanel = ui.onAllNodes(hasTestTag(tag) and hasAnyAncestor(hasTestTag("panelScroll")))
+            .fetchSemanticsNodes().isNotEmpty()
+        if (inPanel) {
+            val panel = ui.onNodeWithTag("panelScroll")
+            for (attempt in 1..10) {
+                val view = panel.fetchSemanticsNode().boundsInRoot
+                val target = node.fetchSemanticsNode()
+                val top = target.positionInRoot.y
+                val below = top + target.size.height > view.bottom + 1
+                if (!below && top >= view.top - 1) break
+                // Starts at the left edge, over the labels, so no slider is caught.
+                panel.performTouchInput {
+                    val from = Offset(24f, height * if (below) 0.8f else 0.2f)
+                    swipe(from, Offset(24f, height * if (below) 0.35f else 0.65f), 600)
+                }
+                ui.waitForIdle()
+            }
+        }
+        // Whatever is left is a row that scrolls sideways.
+        runCatching { node.performScrollTo() }
+    }
+
     private fun tap(tag: String) {
         reveal(tag)
         val node = ui.onNodeWithTag(tag)
-        runCatching { node.performScrollTo() }
+        bring(tag, node)
         // Things on the timeline may have slid off the screen; press them where they are.
         if (tag.startsWith("clip") || tag.startsWith("layer") && tag != "layerX" ||
             tag in listOf("add", "music", "text", "layers", "cover", "muteAll")
@@ -496,7 +523,7 @@ class EditorTest {
         if (tag.startsWith("layer") && !exists(tag)) tap("layers")
         if (tag.startsWith("crop")) reveal(tag)
         val node = ui.onNodeWithTag(tag)
-        runCatching { node.performScrollTo() }
+        bring(tag, node)
         node.performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
         ui.waitForIdle()
     }

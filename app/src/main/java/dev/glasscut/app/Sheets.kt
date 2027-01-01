@@ -139,7 +139,7 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                         Chip("speed$s", "${s}x", clip.speed == s) { vm.setSpeed(s) }
                     }
                 }
-                Column(Modifier.heightIn(max = 170.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                Column(Modifier.heightIn(max = 170.dp).testTag("panelScroll").verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
                     Text("Curve", fontSize = 12.sp)
                     val points = clip.curve.ifEmpty { List(5) { clip.speed } }
                     points.forEachIndexed { i, value ->
