@@ -99,6 +99,26 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Swaps the selected clip for a copy that plays backwards; undo brings the original back. */
+    fun reverse() {
+        val clip = selected ?: return
+        if (busy) return
+        busy = true
+        reverseClip(getApplication(), clip) { result ->
+            busy = false
+            val video = result.getOrNull()
+            if (video == null) message = "Reverse failed" else {
+                val length = durationOf(video)
+                change(timeline.update(clip.id) {
+                    it.copy(
+                        uri = video.toString(), sourceDurationMs = length, startMs = 0, endMs = length,
+                        curve = it.curve.reversed(),
+                    )
+                })
+            }
+        }
+    }
+
     fun setMusic(uri: Uri?) {
         uri?.let { keepAccess(it) }
         change(timeline.copy(music = uri?.toString()))
