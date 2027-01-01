@@ -2,6 +2,7 @@ package dev.glasscut.app
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -9,6 +10,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import java.io.File
+
+private const val PHOTO_MS = 3000L
+private const val FREEZE_MS = 1500L
 
 class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var history by mutableStateOf(History()); private set
@@ -21,20 +26,84 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     val timeline get() = history.present
     val selected get() = timeline.clips.firstOrNull { it.id == selectedId }
 
+    var busy by mutableStateOf(false); private set
+
+    /** Adds videos straight away; photos are first turned into 3 second clips. */
     fun import(uris: List<Uri>) {
-        var next = timeline
+        val app = getApplication<Application>()
+        uris.forEach { keepAccess(it) }
+        val queue = ArrayDeque(uris)
         var failed = 0
-        for (uri in uris) {
-            runCatching {
-                getApplication<Application>().contentResolver
-                    .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        busy = true
+        fun addNext() {
+            val uri = queue.removeFirstOrNull()
+            if (uri == null) {
+                busy = false
+                message = if (failed > 0) "Could not read $failed file(s)" else null
+                return
             }
-            val duration = durationOf(uri)
-            if (duration > 0) next = next.add(uri.toString(), duration) else failed++
+            fun add(video: Uri) {
+                val duration = durationOf(video)
+                if (duration > 0) change(timeline.add(video.toString(), duration)) else failed++
+                addNext()
+            }
+            val isPhoto = app.contentResolver.getType(uri)?.startsWith("image/")
+                ?: uri.toString().endsWith(".png")
+            if (isPhoto) stillToVideo(app, uri, PHOTO_MS) { result ->
+                val video = result.getOrNull()
+                if (video != null) add(video) else { failed++; addNext() }
+            } else add(uri)
         }
-        change(next)
-        message = if (failed > 0) "Could not read $failed file(s)" else null
+        addNext()
     }
+
+    private fun keepAccess(uri: Uri) {
+        runCatching {
+            getApplication<Application>().contentResolver
+                .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    /** Holds the frame under the playhead for a moment, right after the selected clip's split point. */
+    fun freeze() {
+        val i = timeline.indexAt(playheadMs)
+        if (i < 0 || busy) return
+        val clip = timeline.clips[i]
+        val app = getApplication<Application>()
+        val sourceMs = clip.startMs + ((playheadMs - timeline.startOf(i)) * clip.speed).toLong()
+        val r = MediaMetadataRetriever()
+        val frame = try {
+            r.setDataSource(app, Uri.parse(clip.uri))
+            r.getFrameAtTime(sourceMs * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+        } finally {
+            r.release()
+        } ?: return
+        val picture = File(app.filesDir, "frame_${System.nanoTime()}.png")
+        picture.outputStream().use { frame.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        busy = true
+        val at = playheadMs
+        stillToVideo(app, Uri.fromFile(picture), FREEZE_MS) { result ->
+            busy = false
+            val video = result.getOrNull()
+            if (video == null) message = "Freeze failed" else {
+                val cut = timeline.split(at)
+                val target = cut.clips[cut.indexAt((at - 1).coerceAtLeast(0))]
+                change(cut.insertAfter(target.id, video.toString(), durationOf(video)))
+            }
+        }
+    }
+
+    fun setMusic(uri: Uri?) {
+        uri?.let { keepAccess(it) }
+        change(timeline.copy(music = uri?.toString()))
+    }
+
+    fun edit(change: (Clip) -> Clip) {
+        selectedId?.let { id -> change(timeline.update(id, change)) }
+    }
+
+    fun setRatio(ratio: String) = change(timeline.copy(ratio = ratio))
+    fun setResolution(resolution: Int) = change(timeline.copy(resolution = resolution))
 
     private fun durationOf(uri: Uri): Long {
         val r = MediaMetadataRetriever()
@@ -87,7 +156,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun redo() { history = history.redo(); settle() }
 
     fun exportVideo() {
-        if (timeline.clips.isEmpty() || exporting) return
+        if (timeline.clips.isEmpty() || exporting || busy) return
         exporting = true
         message = null
         export(getApplication(), timeline) { result ->

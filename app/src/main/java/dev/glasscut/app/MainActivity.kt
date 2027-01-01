@@ -2,6 +2,7 @@
 
 package dev.glasscut.app
 
+import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
@@ -12,6 +13,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -33,12 +35,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.effect.Presentation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import dev.chrisbanes.haze.HazeState
@@ -61,7 +66,7 @@ fun App(vm: EditorViewModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
         if (it.isNotEmpty()) vm.import(it)
     }
-    val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }
+    val pick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
 
     Box(Modifier.fillMaxSize()) {
         GlassBackdrop(haze)
@@ -98,7 +103,11 @@ private fun Home(vm: EditorViewModel, pick: () -> Unit) {
 @Composable
 private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
     val context = LocalContext.current
-    val player = remember { ExoPlayer.Builder(context).build() }
+    val player = remember { ExoPlayer.Builder(context).build().apply { setVideoEffects(emptyList()) } }
+    val song = remember { ExoPlayer.Builder(context).build().apply { repeatMode = Player.REPEAT_MODE_ONE } }
+    val musicPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+        if (it != null) vm.setMusic(it)
+    }
     var playing by remember { mutableStateOf(false) }
     val timeline = vm.timeline
 
@@ -106,10 +115,20 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) =
-                player.matchClip(vm.timeline.clips.getOrNull(player.currentMediaItemIndex))
+                player.matchClip(vm.timeline, player.currentMediaItemIndex)
         }
         player.addListener(listener)
-        onDispose { player.removeListener(listener); player.release() }
+        onDispose { player.removeListener(listener); player.release(); song.release() }
+    }
+    LaunchedEffect(timeline.music) {
+        song.clearMediaItems()
+        timeline.music?.let { song.setMediaItem(MediaItem.fromUri(it)); song.prepare() }
+    }
+    LaunchedEffect(playing) {
+        if (playing && song.mediaItemCount > 0) {
+            if (song.duration > 0) song.seekTo(vm.playheadMs % song.duration)
+            song.play()
+        } else song.pause()
     }
     LaunchedEffect(timeline) {
         player.pause()
@@ -148,20 +167,41 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
                 enabled = timeline.clips.isNotEmpty() && !vm.exporting,
             ) { Text("Export") }
         }
-        Box(Modifier.fillMaxWidth().weight(1f).glass().padding(8.dp)) {
+        Box(Modifier.fillMaxWidth().weight(1f).glass().padding(8.dp), contentAlignment = Alignment.Center) {
             AndroidView(
                 factory = { PlayerView(it).apply { useController = false; this.player = player } },
                 modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
             )
+            val dark = timeline.fadeAt(vm.playheadMs)
+            if (dark > 0f) Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = dark)))
+            timeline.clips.getOrNull(timeline.indexAt(vm.playheadMs))?.text?.takeIf { it.isNotBlank() }?.let {
+                Text(it, Modifier.testTag("caption"), fontSize = 28.sp)
+            }
         }
-        vm.message?.let { Text(it, Modifier.fillMaxWidth().glass(12).padding(10.dp).testTag("message")) }
+        if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("busy"))
+        vm.message?.let { message ->
+            Row(Modifier.fillMaxWidth().glass(12).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(message, Modifier.weight(1f).padding(vertical = 10.dp).testTag("message"))
+                vm.lastExport?.let { video ->
+                    TextButton(
+                        onClick = {
+                            val send = Intent(Intent.ACTION_SEND).setType("video/mp4")
+                                .putExtra(Intent.EXTRA_STREAM, video)
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            context.startActivity(Intent.createChooser(send, "Share video"))
+                        },
+                        modifier = Modifier.testTag("share"),
+                    ) { Text("Share") }
+                }
+            }
+        }
         Column(Modifier.fillMaxWidth().glass().padding(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = {
                         if (playing) player.pause() else {
                             if (vm.playheadMs >= vm.timeline.durationMs - 100) seek(0)
-                            player.matchClip(vm.timeline.clips.getOrNull(player.currentMediaItemIndex))
+                            player.matchClip(vm.timeline, player.currentMediaItemIndex)
                             player.play()
                         }
                     },
@@ -186,24 +226,54 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
                 }
             }
         }
-        Tools(vm)
+        Tools(vm) { if (timeline.music == null) musicPicker.launch("audio/*") else vm.setMusic(null) }
     }
 }
 
 @Composable
-private fun Tools(vm: EditorViewModel) {
-    var speeds by remember { mutableStateOf(false) }
+private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
+    var panel by remember { mutableStateOf("") }
     val clip = vm.selected
+    fun toggle(name: String) { panel = if (panel == name) "" else name }
     Column(Modifier.fillMaxWidth().glass().padding(vertical = 6.dp)) {
-        if (speeds && clip != null) {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp)) {
+        if (clip != null) when (panel) {
+            "speed" -> Panel {
                 listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 4f).forEach { s ->
-                    FilterChip(
-                        selected = clip.speed == s,
-                        onClick = { vm.setSpeed(s) },
-                        label = { Text("${s}x") },
-                        modifier = Modifier.testTag("speed$s"),
-                    )
+                    Chip("speed$s", "${s}x", clip.speed == s) { vm.setSpeed(s) }
+                }
+            }
+            "volume" -> Panel {
+                listOf(0, 25, 50, 100, 200).forEach { v ->
+                    Chip("volume$v", "$v%", clip.volume == v / 100f) { vm.edit { it.copy(volume = v / 100f) } }
+                }
+            }
+            "filter" -> Panel {
+                listOf("none" to "None", "mono" to "Mono", "warm" to "Warm", "cool" to "Cool", "invert" to "Invert")
+                    .forEach { (key, label) ->
+                        Chip("filter-$key", label, clip.filter == key) { vm.edit { it.copy(filter = key) } }
+                    }
+            }
+            "adjust" -> Column(Modifier.padding(horizontal = 12.dp)) {
+                Adjust("brightness", "Light", clip.brightness) { v -> vm.edit { it.copy(brightness = v) } }
+                Adjust("contrast", "Contrast", clip.contrast) { v -> vm.edit { it.copy(contrast = v) } }
+                Adjust("saturation", "Colour", clip.saturation) { v -> vm.edit { it.copy(saturation = v) } }
+            }
+            "text" -> Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                var words by remember(clip.id, clip.text) { mutableStateOf(clip.text) }
+                OutlinedTextField(words, { words = it }, Modifier.weight(1f).testTag("words"), singleLine = true)
+                TextButton({ vm.edit { it.copy(text = words) } }, Modifier.testTag("setText")) { Text("Apply") }
+            }
+            "canvas" -> Column {
+                Panel {
+                    listOf("original", "9:16", "1:1", "16:9").forEach { r ->
+                        Chip("ratio$r", r, vm.timeline.ratio == r) { vm.setRatio(r) }
+                    }
+                }
+                Panel {
+                    listOf(0 to "Source size", 480 to "480p", 720 to "720p", 1080 to "1080p", 2160 to "4K")
+                        .forEach { (size, label) ->
+                            Chip("size$size", label, vm.timeline.resolution == size) { vm.setResolution(size) }
+                        }
                 }
             }
         }
@@ -212,14 +282,57 @@ private fun Tools(vm: EditorViewModel) {
             Tool("trimStart", "Cut left", Icons.AutoMirrored.Filled.ArrowBack, vm::trimStart)
             Tool("trimEnd", "Cut right", Icons.AutoMirrored.Filled.ArrowForward, vm::trimEnd)
             Tool("delete", "Delete", Icons.Filled.Delete, vm::delete)
-            Tool("speed", "Speed", Icons.Filled.Speed) { speeds = !speeds }
+            Tool("speed", "Speed", Icons.Filled.Speed) { toggle("speed") }
             Tool("mute", if (clip?.muted == true) "Unmute" else "Mute",
                 if (clip?.muted == true) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
                 vm::toggleMute)
+            Tool("volume", "Volume", Icons.Filled.Tune) { toggle("volume") }
+            Tool("music", if (vm.timeline.music == null) "Music" else "No music", Icons.Filled.MusicNote, onMusic)
+            Tool("text", "Text", Icons.Filled.TextFields) { toggle("text") }
+            Tool("filter", "Filter", Icons.Filled.Style) { toggle("filter") }
+            Tool("adjust", "Adjust", Icons.Filled.Brightness6) { toggle("adjust") }
+            Tool("fade", if (clip?.fade == true) "No fade" else "Fade", Icons.Filled.Gradient) {
+                vm.edit { it.copy(fade = !it.fade) }
+            }
+            Tool("rotate", "Rotate", Icons.Filled.Rotate90DegreesCw) {
+                vm.edit { it.copy(rotation = (it.rotation + 270) % 360) }
+            }
+            Tool("flip", "Flip", Icons.Filled.Flip) { vm.edit { it.copy(flipped = !it.flipped) } }
+            Tool("freeze", "Freeze", Icons.Filled.AcUnit, vm::freeze)
+            Tool("canvas", "Canvas", Icons.Filled.AspectRatio) { toggle("canvas") }
             Tool("duplicate", "Copy", Icons.Filled.ContentCopy, vm::duplicate)
             Tool("moveLeft", "Move left", Icons.Filled.SkipPrevious) { vm.move(-1) }
             Tool("moveRight", "Move right", Icons.Filled.SkipNext) { vm.move(1) }
         }
+    }
+}
+
+@Composable
+private fun Panel(content: @Composable RowScope.() -> Unit) = Row(
+    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+    Arrangement.spacedBy(6.dp),
+    content = content,
+)
+
+@Composable
+private fun Chip(tag: String, label: String, selected: Boolean, onClick: () -> Unit) =
+    FilterChip(selected, onClick, { Text(label) }, Modifier.testTag(tag))
+
+/** A -1..1 slider that applies when the finger lifts, so one drag is one undo step. */
+@Composable
+private fun Adjust(tag: String, label: String, value: Float, onChange: (Float) -> Unit) {
+    var shown by remember(value) { mutableStateOf(value) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.width(70.dp), fontSize = 12.sp)
+        Slider(
+            value = shown,
+            onValueChange = { shown = it },
+            onValueChangeFinished = { onChange(shown) },
+            valueRange = -0.8f..0.8f,
+            modifier = Modifier.height(32.dp).testTag(tag).semantics {
+                setProgress { shown = it; onChange(it); true }
+            },
+        )
     }
 }
 
@@ -269,17 +382,21 @@ private fun ClipTile(clip: Clip, selected: Boolean, tag: String, onClick: () -> 
     }
 }
 
-private fun Player.matchClip(clip: Clip?) {
-    if (clip == null) return
+private fun ExoPlayer.matchClip(timeline: Timeline, index: Int) {
+    val clip = timeline.clips.getOrNull(index) ?: return
     setPlaybackSpeed(clip.speed)
-    volume = if (clip.muted) 0f else 1f
+    volume = if (clip.muted) 0f else clip.volume.coerceAtMost(1f)
+    val canvas = aspectOf(timeline.ratio)
+        ?.let { listOf(Presentation.createForAspectRatio(it, Presentation.LAYOUT_SCALE_TO_FIT)) }
+        .orEmpty()
+    setVideoEffects(clip.lookEffects() + canvas)
 }
 
-private fun Player.seekToTimeline(timeline: Timeline, positionMs: Long) {
+private fun ExoPlayer.seekToTimeline(timeline: Timeline, positionMs: Long) {
     val i = timeline.indexAt(positionMs)
     if (i < 0) return
     val clip = timeline.clips[i]
-    matchClip(clip)
+    matchClip(timeline, i)
     val local = ((positionMs - timeline.startOf(i)) * clip.speed).toLong()
     seekTo(i, local.coerceIn(0, (clip.endMs - clip.startMs - 1).coerceAtLeast(0)))
 }

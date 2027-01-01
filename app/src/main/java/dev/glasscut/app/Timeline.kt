@@ -9,17 +9,48 @@ data class Clip(
     val endMs: Long = sourceDurationMs,
     val speed: Float = 1f,
     val muted: Boolean = false,
+    val volume: Float = 1f,
+    val filter: String = "none",
+    val brightness: Float = 0f,
+    val contrast: Float = 0f,
+    val saturation: Float = 0f,
+    val rotation: Int = 0,
+    val flipped: Boolean = false,
+    val fade: Boolean = false,
+    val text: String = "",
 ) {
     /** How long the clip lasts on the timeline, after speed. */
     val durationMs: Long get() = ((endMs - startMs) / speed).toLong()
 }
 
 /** Immutable edit model, so undo and redo are just a list of past timelines. */
-data class Timeline(val clips: List<Clip> = emptyList(), private val nextId: Long = 1) {
+data class Timeline(
+    val clips: List<Clip> = emptyList(),
+    private val nextId: Long = 1,
+    /** Canvas shape: "original", "9:16", "1:1" or "16:9". */
+    val ratio: String = "original",
+    /** Short side of the export in pixels, 0 keeps the first clip's size. */
+    val resolution: Int = 0,
+    val music: String? = null,
+) {
     val durationMs: Long get() = clips.sumOf { it.durationMs }
 
     fun add(uri: String, sourceDurationMs: Long): Timeline =
         copy(clips = clips + Clip(nextId, uri, sourceDurationMs), nextId = nextId + 1)
+
+    fun insertAfter(id: Long, uri: String, durationMs: Long): Timeline {
+        val i = clips.indexOfFirst { it.id == id }
+        if (i < 0) return this
+        val list = clips.toMutableList().apply { add(i + 1, Clip(nextId, uri, durationMs)) }
+        return copy(clips = list, nextId = nextId + 1)
+    }
+
+    /** How dark the fade makes the picture at [positionMs]: 0 clear, 1 black. */
+    fun fadeAt(positionMs: Long): Float {
+        val i = indexAt(positionMs)
+        if (i < 0 || !clips[i].fade) return 0f
+        return fadeDarkness(positionMs - startOf(i), clips[i].durationMs)
+    }
 
     /** Timeline time at which the clip at [index] begins. */
     fun startOf(index: Int): Long = clips.take(index).sumOf { it.durationMs }
@@ -86,6 +117,29 @@ data class Timeline(val clips: List<Clip> = emptyList(), private val nextId: Lon
         copy(clips = clips.map { if (it.id == id) change(it) else it })
 
     companion object { const val MIN_MS = 100L }
+}
+
+const val FADE_MS = 500L
+
+fun fadeDarkness(localMs: Long, durationMs: Long): Float {
+    val edge = minOf(localMs, durationMs - localMs)
+    return (1f - edge.toFloat() / FADE_MS).coerceIn(0f, 1f)
+}
+
+/** Output width and height (always even) for a source size, canvas ratio and short side. */
+fun outputSize(width: Int, height: Int, ratio: String, resolution: Int): Pair<Int, Int> {
+    val aspect = aspectOf(ratio) ?: (width.toFloat() / height)
+    val short = if (resolution > 0) resolution else minOf(width, height)
+    val w = if (aspect >= 1f) short * aspect else short.toFloat()
+    val h = if (aspect >= 1f) short.toFloat() else short / aspect
+    return (w.toInt() / 2 * 2) to (h.toInt() / 2 * 2)
+}
+
+fun aspectOf(ratio: String): Float? = when (ratio) {
+    "9:16" -> 9f / 16f
+    "1:1" -> 1f
+    "16:9" -> 16f / 9f
+    else -> null
 }
 
 data class History(
