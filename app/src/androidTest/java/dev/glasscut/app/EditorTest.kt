@@ -165,6 +165,56 @@ class EditorTest {
         return peak
     }
 
+    /** Loudest sample in each 100 ms of a video's sound. */
+    private fun levels(file: File): List<Int> {
+        val source = MediaExtractor().apply { setDataSource(file.path) }
+        val track = (0 until source.trackCount).first {
+            source.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/")
+        }
+        val format = source.getTrackFormat(track)
+        source.selectTrack(track)
+        val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+        codec.configure(format, null, null, 0)
+        codec.start()
+        val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+        val slice = rate / 10 * channels
+        val info = MediaCodec.BufferInfo()
+        val peaks = mutableListOf<Int>()
+        var seen = 0
+        var fed = false
+        var done = false
+        while (!done) {
+            if (!fed) {
+                val i = codec.dequeueInputBuffer(10_000)
+                if (i >= 0) {
+                    val size = source.readSampleData(codec.getInputBuffer(i)!!, 0)
+                    if (size < 0) {
+                        codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        fed = true
+                    } else {
+                        codec.queueInputBuffer(i, 0, size, source.sampleTime, 0)
+                        source.advance()
+                    }
+                }
+            }
+            val o = codec.dequeueOutputBuffer(info, 10_000)
+            if (o >= 0) {
+                val samples = codec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
+                while (samples.hasRemaining()) {
+                    if (seen % slice == 0) peaks += 0
+                    peaks[peaks.lastIndex] = maxOf(peaks.last(), kotlin.math.abs(samples.get().toInt()))
+                    seen++
+                }
+                codec.releaseOutputBuffer(o, false)
+                done = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+            }
+        }
+        codec.release()
+        source.release()
+        return peaks
+    }
+
     private fun exportTo(name: String): File {
         tap("export")
         ui.waitUntil(120_000) { !vm.exporting }
@@ -364,6 +414,102 @@ class EditorTest {
         isColour(onScreen(0.25f, 0.5f), true, true, true); isColour(onScreen(0.75f, 0.5f), false, false, false)
         isColour(onScreen(0.25f, 0.1f), false, false, false)
         shot("14-preview-9x16")
+    }
+
+    private fun slide(tag: String, value: Float) {
+        val node = ui.onNodeWithTag(tag)
+        runCatching { node.performScrollTo() }
+        node.performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
+        ui.waitForIdle()
+    }
+
+    private fun load(name: String) {
+        addFiles(name)
+        tap("new")
+        ui.waitUntil(20_000) { vm.timeline.clips.size == 1 }
+    }
+
+    private fun frameCount(file: File): Int {
+        val source = MediaExtractor().apply { setDataSource(file.path) }
+        val track = (0 until source.trackCount).first {
+            source.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("video/")
+        }
+        source.selectTrack(track)
+        var n = 0
+        while (source.sampleTime >= 0) { n++; source.advance() }
+        source.release()
+        return n
+    }
+
+    @Test fun cropAndZoomShowInPreviewAndExport() {
+        load("box.mp4")
+        tap("crop")
+        listOf("cropLeft", "cropRight", "cropTop", "cropBottom").forEach { slide(it, 0.25f) }
+        // The white box fills exactly the middle half, so cropping to it leaves only white.
+        scrub(500)
+        isColour(onScreen(0.1f, 0.1f), true, true, true)
+        shot("15-crop")
+        var m = Movie(exportTo("crop.mp4"))
+        assertEquals(320, m.width)
+        assertTrue("corner should be white after crop", Color.red(m.at(1000, 0.1f, 0.1f)) > 190)
+        listOf("cropLeft", "cropRight", "cropTop", "cropBottom").forEach { slide(it, 0f) }
+        tap("crop"); tap("zoom")
+        // At x = 0.2 there is black at the start and, once zoomed 1.3 times, white at the end.
+        scrub(0); isColour(onScreen(0.2f, 0.5f), false, false, false)
+        scrub(2950); isColour(onScreen(0.2f, 0.5f), true, true, true)
+        shot("16-zoom")
+        m = Movie(exportTo("zoom.mp4"))
+        assertTrue("zoom: starts black", Color.red(m.at(0, 0.2f)) < 60)
+        assertTrue("zoom: ends white", Color.red(m.at(2900, 0.2f)) > 190)
+    }
+
+    @Test fun soundFadesAndExtractedSound() {
+        import()
+        only(0)
+        tap("soundFade")
+        var file = exportTo("soundfade.mp4")
+        val levels = levels(file)
+        assertTrue("start should be quiet: $levels", levels[0] < levels[15] / 3)
+        assertTrue("end should be quiet: $levels", levels[levels.size - 2] < levels[15] / 3)
+        tap("soundFade")
+        tap("extract")
+        ui.waitUntil(60_000) { !vm.busy }
+        assertTrue("no extracted track: ${vm.message}", vm.timeline.music!!.endsWith(".m4a"))
+        assertTrue(vm.timeline.clips.single().muted)
+        file = exportTo("extracted.mp4")
+        assertTrue("extracted sound is silent", loudest(file) > 500)
+    }
+
+    @Test fun frameRateAndBitrate() {
+        load("busy60.mp4")
+        var file = exportTo("fps-source.mp4")
+        val all = frameCount(file)
+        assertTrue("60 fps source kept, got $all frames", all in 165..185)
+        tap("quality"); tap("fps30")
+        shot("17-quality")
+        val half = frameCount(exportTo("fps30.mp4"))
+        assertTrue("30 fps, got $half frames", half in 80..100)
+        tap("fps0"); tap("rate0.5")
+        val small = exportTo("low.mp4").length()
+        tap("rate8.0")
+        val large = exportTo("high.mp4").length()
+        assertTrue("bitrate had no effect: $small and $large", large > small * 2)
+    }
+
+    @Test fun projectsAreSavedAndReopen() {
+        File(app.filesDir, "drafts").deleteRecursively()
+        import()
+        tap("clip0"); tap("flip"); tap("fade")
+        val edited = vm.timeline
+        assertEquals(edited, Drafts.list(app).single().timeline)
+        tap("home")
+        assertTrue(vm.timeline.clips.isEmpty())
+        shot("18-projects")
+        tap("draft0")
+        assertEquals(edited, vm.timeline)
+        tap("home")
+        tap("deleteDraft0")
+        assertTrue(Drafts.list(app).isEmpty())
     }
 
     @Test fun mutedClipsExportSilent() {

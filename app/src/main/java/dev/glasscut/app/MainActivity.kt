@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.*
@@ -47,6 +48,8 @@ import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
 
 class MainActivity : ComponentActivity() {
     val editor: EditorViewModel by viewModels()
@@ -78,8 +81,8 @@ fun App(vm: EditorViewModel) {
 @Composable
 private fun Home(vm: EditorViewModel, pick: () -> Unit) {
     Column(
-        Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(Modifier.glass(32).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -93,6 +96,24 @@ private fun Home(vm: EditorViewModel, pick: () -> Unit) {
                 Text("New project")
             }
             vm.message?.let { Spacer(Modifier.height(12.dp)); Text(it) }
+        }
+        vm.drafts.forEachIndexed { i, draft ->
+            Row(
+                Modifier.fillMaxWidth().glass().clickable { vm.openDraft(draft) }
+                    .padding(start = 16.dp, top = 8.dp, bottom = 8.dp).testTag("draft$i"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(draft.savedAt)))
+                    Text(
+                        "${draft.timeline.clips.size} clips, ${clock(draft.timeline.durationMs)}",
+                        color = Color(0xFFBBBBBB), fontSize = 12.sp,
+                    )
+                }
+                IconButton({ vm.deleteDraft(draft.id) }, Modifier.testTag("deleteDraft$i")) {
+                    Icon(Icons.Filled.Delete, "Delete project")
+                }
+            }
         }
     }
 }
@@ -138,6 +159,10 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
             val i = player.currentMediaItemIndex
             vm.timeline.clips.getOrNull(i)?.let {
                 vm.playheadMs = vm.timeline.startOf(i) + (player.currentPosition / it.speed).toLong()
+                val quiet = if (it.soundFade) {
+                    fadeDarkness(vm.playheadMs - vm.timeline.startOf(i), it.durationMs)
+                } else 0f
+                player.volume = if (it.muted) 0f else it.volume.coerceAtMost(1f) * (1f - quiet)
             }
             delay(33)
         }
@@ -150,6 +175,9 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().glass().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ player.pause(); vm.close() }, Modifier.testTag("home")) {
+                Icon(Icons.Filled.Home, "Projects")
+            }
             IconButton(vm::undo, Modifier.testTag("undo"), enabled = vm.history.past.isNotEmpty()) {
                 Icon(Icons.AutoMirrored.Filled.Undo, "Undo")
             }
@@ -253,6 +281,24 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
                 OutlinedTextField(words, { words = it }, Modifier.weight(1f).testTag("words"), singleLine = true)
                 TextButton({ focus.clearFocus(); vm.edit { it.copy(text = words) } }, Modifier.testTag("setText")) { Text("Apply") }
             }
+            "crop" -> Column(Modifier.padding(horizontal = 12.dp)) {
+                Adjust("cropLeft", "Left", clip.cropLeft, 0f..0.45f) { v -> vm.edit { it.copy(cropLeft = v) } }
+                Adjust("cropRight", "Right", clip.cropRight, 0f..0.45f) { v -> vm.edit { it.copy(cropRight = v) } }
+                Adjust("cropTop", "Top", clip.cropTop, 0f..0.45f) { v -> vm.edit { it.copy(cropTop = v) } }
+                Adjust("cropBottom", "Bottom", clip.cropBottom, 0f..0.45f) { v -> vm.edit { it.copy(cropBottom = v) } }
+            }
+            "quality" -> Column {
+                Panel {
+                    listOf(0 to "Source fps", 24 to "24", 30 to "30", 60 to "60").forEach { (fps, label) ->
+                        Chip("fps$fps", label, vm.timeline.fps == fps) { vm.setFps(fps) }
+                    }
+                }
+                Panel {
+                    listOf(0f to "Auto", 0.5f to "0.5 Mbps", 8f to "8 Mbps", 20f to "20 Mbps").forEach { (rate, label) ->
+                        Chip("rate$rate", label, vm.timeline.bitrateMbps == rate) { vm.setBitrate(rate) }
+                    }
+                }
+            }
             "canvas" -> Column {
                 Panel {
                     listOf("original", "9:16", "1:1", "16:9").forEach { r ->
@@ -284,12 +330,21 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
             Tool("fade", if (clip?.fade == true) "No fade" else "Fade", Icons.Filled.Gradient) {
                 vm.edit { it.copy(fade = !it.fade) }
             }
+            Tool("soundFade", if (clip?.soundFade == true) "No sound fade" else "Sound fade", Icons.Filled.GraphicEq) {
+                vm.edit { it.copy(soundFade = !it.soundFade) }
+            }
+            Tool("extract", "Extract audio", Icons.Filled.Audiotrack, vm::extractSound)
+            Tool("crop", "Crop", Icons.Filled.Crop) { toggle("crop") }
+            Tool("zoom", if (clip?.zoom == true) "No zoom" else "Zoom", Icons.Filled.ZoomIn) {
+                vm.edit { it.copy(zoom = !it.zoom) }
+            }
             Tool("rotate", "Rotate", Icons.Filled.Rotate90DegreesCw) {
                 vm.edit { it.copy(rotation = (it.rotation + 270) % 360) }
             }
             Tool("flip", "Flip", Icons.Filled.Flip) { vm.edit { it.copy(flipped = !it.flipped) } }
             Tool("freeze", "Freeze", Icons.Filled.AcUnit, vm::freeze)
             Tool("canvas", "Canvas", Icons.Filled.AspectRatio) { toggle("canvas") }
+            Tool("quality", "Quality", Icons.Filled.HighQuality) { toggle("quality") }
             Tool("duplicate", "Copy", Icons.Filled.ContentCopy, vm::duplicate)
             Tool("moveLeft", "Move left", Icons.Filled.SkipPrevious) { vm.move(-1) }
             Tool("moveRight", "Move right", Icons.Filled.SkipNext) { vm.move(1) }
@@ -310,7 +365,13 @@ private fun Chip(tag: String, label: String, selected: Boolean, onClick: () -> U
 
 /** A -1..1 slider that applies when the finger lifts, so one drag is one undo step. */
 @Composable
-private fun Adjust(tag: String, label: String, value: Float, onChange: (Float) -> Unit) {
+private fun Adjust(
+    tag: String,
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float> = -0.8f..0.8f,
+    onChange: (Float) -> Unit,
+) {
     var shown by remember(value) { mutableStateOf(value) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.width(70.dp), fontSize = 12.sp)
@@ -318,7 +379,7 @@ private fun Adjust(tag: String, label: String, value: Float, onChange: (Float) -
             value = shown,
             onValueChange = { shown = it },
             onValueChangeFinished = { onChange(shown) },
-            valueRange = -0.8f..0.8f,
+            valueRange = range,
             modifier = Modifier.height(32.dp).testTag(tag).semantics {
                 setProgress { shown = it; onChange(it); true }
             },

@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
@@ -19,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -69,7 +71,9 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
     }
     fun aspect(c: Clip?): Float {
         val (w, h) = sizes[c?.uri] ?: (16 to 9)
-        return if ((c?.rotation ?: 0) % 180 != 0) h.toFloat() / w else w.toFloat() / h
+        val whole = if ((c?.rotation ?: 0) % 180 != 0) h.toFloat() / w else w.toFloat() / h
+        if (c == null) return whole
+        return whole * (1f - c.cropLeft - c.cropRight) / (1f - c.cropTop - c.cropBottom)
     }
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val canvas = fit(aspectOf(timeline.ratio) ?: aspect(first), maxWidth, maxHeight)
@@ -80,23 +84,37 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
             Modifier.size(canvas.first, canvas.second).clipToBounds().background(Color.Black).testTag("preview"),
             contentAlignment = Alignment.Center,
         ) {
-            AndroidView(
-                factory = { TextureView(it).also(player::setVideoTextureView) },
-                modifier = Modifier.requiredSize(
-                    if (turned) picture.second else picture.first,
-                    if (turned) picture.first else picture.second,
-                ),
-                update = { view ->
-                    // Export turns anticlockwise for positive degrees; views turn clockwise.
-                    view.rotation = -(clip?.rotation ?: 0).toFloat()
-                    view.scaleX = if (clip?.flipped == true) -1f else 1f
-                    val paint = Paint().apply {
-                        if (clip != null) colorFilter = ColorMatrixColorFilter(colourOf(clip))
-                    }
-                    view.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
-                    view.setLayerPaint(paint)
-                },
-            )
+            val cutLeft = clip?.cropLeft ?: 0f
+            val cutTop = clip?.cropTop ?: 0f
+            val cutRight = clip?.cropRight ?: 0f
+            val cutBottom = clip?.cropBottom ?: 0f
+            val wholeW = picture.first / (1f - cutLeft - cutRight)
+            val wholeH = picture.second / (1f - cutTop - cutBottom)
+            val index = timeline.indexAt(playheadMs)
+            val zoom = if (clip?.zoom == true) zoomAt(playheadMs - timeline.startOf(index), clip.durationMs) else 1f
+            Box(Modifier.requiredSize(picture.first, picture.second).clipToBounds(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AndroidView(
+                        factory = { TextureView(it).also(player::setVideoTextureView) },
+                        modifier = Modifier
+                            .offset(wholeW * ((cutRight - cutLeft) / 2f), wholeH * ((cutBottom - cutTop) / 2f))
+                            .requiredSize(if (turned) wholeH else wholeW, if (turned) wholeW else wholeH),
+                        update = { view ->
+                            // Export turns anticlockwise for positive degrees; views turn clockwise.
+                            view.rotation = -(clip?.rotation ?: 0).toFloat()
+                            view.scaleX = if (clip?.flipped == true) -1f else 1f
+                            val paint = Paint().apply {
+                                if (clip != null) colorFilter = ColorMatrixColorFilter(colourOf(clip))
+                            }
+                            view.setLayerType(View.LAYER_TYPE_HARDWARE, paint)
+                            view.setLayerPaint(paint)
+                        },
+                    )
+                }
+            }
             val dark = timeline.fadeAt(playheadMs)
             if (dark > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dark)))
             clip?.text?.takeIf { it.isNotBlank() }?.let {
