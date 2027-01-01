@@ -3,6 +3,7 @@ package dev.glasscut.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -43,7 +44,8 @@ fun GlassTheme(content: @Composable () -> Unit) = MaterialTheme(colorScheme = Sc
 fun GlassBackdrop(state: HazeState) {
     Box(
         Modifier
-            .then(Modifier.hazeSource(state))
+            .fillMaxSize()
+            .hazeSource(state)
             .background(Color.Black)
             .drawBehind {
                 fun orb(x: Float, y: Float, r: Float, a: Float) {

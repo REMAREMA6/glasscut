@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -25,6 +26,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.ByteOrder
 
 /** Taps every button on a real emulator and checks the exported file, not just the screen. */
 @RunWith(AndroidJUnit4::class)
@@ -120,6 +122,67 @@ class EditorTest {
         shot("04-added")
     }
 
+    /** Decodes the sound of a video and returns its loudest sample (0 to 32767). */
+    private fun loudest(file: File): Int {
+        val source = MediaExtractor().apply { setDataSource(file.path) }
+        val track = (0 until source.trackCount).first {
+            source.getTrackFormat(it).getString(MediaFormat.KEY_MIME)!!.startsWith("audio/")
+        }
+        val format = source.getTrackFormat(track)
+        source.selectTrack(track)
+        val codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+        codec.configure(format, null, null, 0)
+        codec.start()
+        val info = MediaCodec.BufferInfo()
+        var peak = 0
+        var fed = false
+        var done = false
+        while (!done) {
+            if (!fed) {
+                val i = codec.dequeueInputBuffer(10_000)
+                if (i >= 0) {
+                    val size = source.readSampleData(codec.getInputBuffer(i)!!, 0)
+                    if (size < 0) {
+                        codec.queueInputBuffer(i, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        fed = true
+                    } else {
+                        codec.queueInputBuffer(i, 0, size, source.sampleTime, 0)
+                        source.advance()
+                    }
+                }
+            }
+            val o = codec.dequeueOutputBuffer(info, 10_000)
+            if (o >= 0) {
+                val samples = codec.getOutputBuffer(o)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
+                while (samples.hasRemaining()) peak = maxOf(peak, kotlin.math.abs(samples.get().toInt()))
+                codec.releaseOutputBuffer(o, false)
+                done = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+            }
+        }
+        codec.release()
+        source.release()
+        return peak
+    }
+
+    private fun exportTo(name: String): File {
+        tap("export")
+        ui.waitUntil(120_000) { !vm.exporting }
+        val uri = requireNotNull(vm.lastExport) { "export failed: ${vm.message}" }
+        val copy = File(app.getExternalFilesDir(null), name)
+        app.contentResolver.openInputStream(uri)!!.use { input -> copy.outputStream().use { input.copyTo(it) } }
+        return copy
+    }
+
+    @Test fun mutedClipsExportSilent() {
+        import()
+        val loud = loudest(exportTo("loud.mp4"))
+        assertTrue("unmuted export is silent: $loud", loud > 1000)
+        tap("clip0"); tap("mute")
+        tap("clip1"); tap("mute")
+        val quiet = loudest(exportTo("muted.mp4"))
+        assertTrue("muted export still has sound: $quiet", quiet < 100)
+    }
+
     @Test fun exportedVideoMatchesTheEdit() {
         import()
         // red 3s + blue 3s  ->  blue at 2x (1.5s) then the first 1s of red
@@ -127,12 +190,8 @@ class EditorTest {
         tap("clip1"); tap("speed"); tap("speed2.0")
         tap("moveLeft")
         near(2500, vm.timeline.durationMs)
-        tap("export")
-        ui.waitUntil(120_000) { !vm.exporting }
+        val copy = exportTo("export.mp4")
         shot("05-exported")
-        val uri = requireNotNull(vm.lastExport) { "export failed: ${vm.message}" }
-        val copy = File(app.getExternalFilesDir(null), "export.mp4")
-        app.contentResolver.openInputStream(uri)!!.use { input -> copy.outputStream().use { input.copyTo(it) } }
 
         val r = MediaMetadataRetriever().apply { setDataSource(copy.path) }
         near(2500, r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong(), 300)
