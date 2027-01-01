@@ -604,8 +604,13 @@ class EditorTest {
         assertEquals(listOf(1000L), vm.timeline.beats)
         tap("beat")
         assertTrue(vm.timeline.beats.isEmpty())
-        addFiles("click.m4a")
+        val click = File(app.cacheDir, "click.m4a")
+        instrumentation.context.assets.open("click.m4a").use { input -> click.outputStream().use { input.copyTo(it) } }
+        Intents.intending(hasAction(Intent.ACTION_GET_CONTENT)).respondWith(
+            Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(click)))
+        )
         tap("music")
+        ui.waitUntil(10_000) { vm.timeline.music != null }
         tap("autoBeats")
         ui.waitUntil(30_000) { !vm.busy && vm.timeline.beats.isNotEmpty() }
         val beats = vm.timeline.beats

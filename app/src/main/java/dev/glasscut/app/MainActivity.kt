@@ -331,6 +331,24 @@ private fun Tools(vm: EditorViewModel, onMusic: () -> Unit) {
                     Chip("textFadeIn", "Fade in", clip.textFadeIn) { vm.edit { it.copy(textFadeIn = !it.textFadeIn) } }
                 }
             }
+            "crop" -> Column(Modifier.padding(horizontal = 12.dp)) {
+                Adjust("cropLeft", "Left", clip.cropLeft, 0f..0.45f) { v -> vm.edit { it.copy(cropLeft = v) } }
+                Adjust("cropRight", "Right", clip.cropRight, 0f..0.45f) { v -> vm.edit { it.copy(cropRight = v) } }
+                Adjust("cropTop", "Top", clip.cropTop, 0f..0.45f) { v -> vm.edit { it.copy(cropTop = v) } }
+                Adjust("cropBottom", "Bottom", clip.cropBottom, 0f..0.45f) { v -> vm.edit { it.copy(cropBottom = v) } }
+            }
+            "quality" -> Column {
+                Panel {
+                    listOf(0 to "Source fps", 24 to "24", 30 to "30", 60 to "60").forEach { (fps, label) ->
+                        Chip("fps$fps", label, vm.timeline.fps == fps) { vm.setFps(fps) }
+                    }
+                }
+                Panel {
+                    listOf(0f to "Auto", 0.5f to "0.5 Mbps", 8f to "8 Mbps", 20f to "20 Mbps").forEach { (rate, label) ->
+                        Chip("rate$rate", label, vm.timeline.bitrateMbps == rate) { vm.setBitrate(rate) }
+                    }
+                }
+            }
             "canvas" -> Column {
                 Panel {
                     listOf("original", "9:16", "1:1", "16:9").forEach { r ->
