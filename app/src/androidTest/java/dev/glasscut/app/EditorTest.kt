@@ -140,12 +140,12 @@ class EditorTest {
      * the test library's own scroll never settles there.
      */
     private fun bring(tag: String, node: SemanticsNodeInteraction) {
-        val inPanel = ui.onAllNodes(hasTestTag(tag) and hasAnyAncestor(hasTestTag("panelScroll")))
+        val inPanel = ui.onAllNodes(hasTestTag(tag) and hasAnyAncestor(hasTestTag("panelScroll")), useUnmergedTree = true)
             .fetchSemanticsNodes().isNotEmpty()
         fun say(line: String) = android.util.Log.e("BRING", "$tag $line")
         say("inPanel=$inPanel")
         if (inPanel) {
-            val panel = ui.onNodeWithTag("panelScroll")
+            val panel = ui.onNodeWithTag("panelScroll", useUnmergedTree = true)
             for (attempt in 1..10) {
                 val view = panel.fetchSemanticsNode().boundsInRoot
                 val target = node.fetchSemanticsNode()

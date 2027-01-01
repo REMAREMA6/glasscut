@@ -2,6 +2,8 @@ package dev.glasscut.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -81,7 +83,8 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
     Column(
         modifier.fillMaxWidth()
             .background(Color(0xF2161616), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-            .clickable(interactionSource = null, indication = null) {}
+            // Swallows taps so nothing behind the sheet is pressed, without turning the sheet into one button.
+            .pointerInput(Unit) { detectTapGestures {} }
             .padding(bottom = 8.dp),
     ) {
         Box(Modifier.fillMaxWidth().height(44.dp)) {
