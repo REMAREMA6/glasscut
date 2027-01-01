@@ -40,6 +40,26 @@ class EditorTest {
     private val vm get() = ui.activity.editor
     private val shots by lazy { File(app.getExternalFilesDir(null), "shots").apply { mkdirs() } }
 
+    private var watchdog: Thread? = null
+
+    /** If a test is still going near its time limit, record what every thread is stuck on. */
+    @Before fun watch() {
+        watchdog = Thread {
+            try {
+                Thread.sleep(150_000)
+            } catch (e: InterruptedException) {
+                return@Thread
+            }
+            Thread.getAllStackTraces().forEach { (thread, stack) ->
+                if (stack.isNotEmpty()) android.util.Log.e("HANG", "${thread.name} ${thread.state}\n" + stack.joinToString("\n") { "    at $it" })
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    @After fun stopWatching() {
+        watchdog?.interrupt()
+    }
+
     @Before fun stubPicker() {
         // Two 3 second clips: pure red then pure blue, each with a tone.
         val uris = listOf("red.mp4", "blue.mp4").map { name ->
@@ -607,7 +627,7 @@ class EditorTest {
         tap("voice"); tap("pitch1.5")
         val high = pitchOf(exportTo("voice-high.mp4"))
         near(660, high.toLong(), 45)
-        tap("pitch1.0"); tap("curve")
+        tap("pitch1.0"); tap("speed")
         slide("curve2", 4f); slide("curve3", 4f); slide("curve4", 4f)
         assertTrue(vm.timeline.durationMs < 2200)
         shot("19-curve")
@@ -818,7 +838,16 @@ class EditorTest {
         // red 3s + blue 3s  ->  blue at 2x (1.5s) then the first 1s of red
         scrub(1000); tap("trimEnd")
         tap("clip1"); tap("speed"); tap("speed2.0")
-        tap("moveLeft")
+        // Hold the second clip and slide it in front of the first.
+        tap("done")
+        ui.onNodeWithTag("clip1").performTouchInput {
+            down(center)
+            advanceEventTime(900)
+            repeat(10) { moveBy(Offset(-width / 10f, 0f)) }
+            up()
+        }
+        ui.waitForIdle()
+        assertTrue("clips did not swap", vm.timeline.clips.first().speed == 2f)
         near(2500, vm.timeline.durationMs)
         val copy = exportTo("export.mp4")
         shot("05-exported")
