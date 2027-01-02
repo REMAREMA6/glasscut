@@ -139,6 +139,32 @@ class SoundFade(private val durationMs: Long, private val offsetMs: Long = 0) : 
     override fun onFlush() { frames = 0 }
 }
 
+/** Follows the clip's volume points. Use a new instance for every clip. */
+class VolumePoints(private val points: List<Pair<Long, Float>>, private val offsetMs: Long = 0) : BaseAudioProcessor() {
+    private var frames = 0L
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+            throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        return inputAudioFormat
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val out = replaceOutputBuffer(inputBuffer.remaining())
+        while (inputBuffer.hasRemaining()) {
+            val level = pointLevel(points, offsetMs + frames * 1000 / inputAudioFormat.sampleRate)
+            repeat(inputAudioFormat.channelCount) {
+                out.putShort((inputBuffer.short * level).toInt().coerceIn(-32768, 32767).toShort())
+            }
+            frames++
+        }
+        out.flip()
+    }
+
+    override fun onFlush() { frames = 0 }
+}
+
 fun textColour(name: String): Int = when (name) {
     "black" -> Color.BLACK
     "yellow" -> Color.YELLOW

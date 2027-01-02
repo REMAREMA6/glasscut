@@ -224,7 +224,8 @@ object Drafts {
                     JSONObject().put("at", k.atMs).put("x", k.x.toDouble()).put("y", k.y.toDouble())
                         .put("scale", k.scale.toDouble()).put("turn", k.turn.toDouble()).put("opacity", k.opacity.toDouble())
                 }))
-        })).put("music", t.music ?: "").put("fps", t.fps).put("bitrate", t.bitrateMbps.toDouble())
+        })).put("music", t.music ?: "").put("musicVolume", t.musicVolume.toDouble()).put("musicFrom", t.musicFromMs)
+        .put("musicFadeIn", t.musicFadeInMs).put("musicFadeOut", t.musicFadeOutMs).put("fps", t.fps).put("bitrate", t.bitrateMbps.toDouble())
         .put("clips", JSONArray(t.clips.map { c ->
             JSONObject()
                 .put("id", c.id).put("uri", c.uri).put("source", c.sourceDurationMs)
@@ -241,6 +242,7 @@ object Drafts {
                 .put("textColor", c.textColor).put("textFadeIn", c.textFadeIn)
                 .put("transition", c.transition).put("effect", c.effect).put("area", c.area)
                 .put("areaX", c.areaX.toDouble()).put("areaY", c.areaY.toDouble()).put("areaSize", c.areaSize.toDouble()).put("lut", c.lut).put("denoise", c.denoise).put("font", c.font).put("transitionMs", c.transitionMs)
+                .put("volumePoints", JSONArray(c.volumePoints.map { JSONArray().put(it.first).put(it.second.toDouble()) }))
                 .put("keys", JSONArray(c.keys.map { k ->
                     JSONObject().put("at", k.atMs).put("zoom", k.zoom.toDouble()).put("x", k.x.toDouble())
                         .put("y", k.y.toDouble()).put("turn", k.turn.toDouble())
@@ -273,16 +275,17 @@ object Drafts {
 
     private fun readSounds(array: JSONArray?): List<Sound> = List(array?.length() ?: 0) { i ->
         val s = array!!.getJSONObject(i)
-        val points = s.optJSONArray("points")
         Sound(
             s.getLong("id"), s.getString("uri"), s.optString("name", "Sound"), s.getLong("start"), s.getLong("length"),
             s.optLong("from"), s.optDouble("volume", 1.0).toFloat(), s.optLong("fadeIn"), s.optLong("fadeOut"),
-            List(points?.length() ?: 0) {
-                val p = points!!.getJSONArray(it)
-                p.getLong(0) to p.getDouble(1).toFloat()
-            },
+            readPoints(s.optJSONArray("points")),
         )
     }
+
+    private fun readPoints(array: JSONArray?): List<Pair<Long, Float>> = List(array?.length() ?: 0) {
+        val point = array!!.getJSONArray(it)
+        point.getLong(0) to point.getDouble(1).toFloat()
+    }.sortedBy { it.first }
 
     private fun <T> JSONArray?.objects(read: (JSONObject) -> T): List<T> =
         List(this?.length() ?: 0) { read(this!!.getJSONObject(it)) }
@@ -326,6 +329,7 @@ object Drafts {
                 c.optString("lut"), c.optBoolean("denoise"), c.optString("font"),
                 readKeys(c.optJSONArray("keys")), readHits(c.optJSONArray("hits")),
                 c.optLong("transitionMs", TRANSITION_MS).coerceIn(100, 3000),
+                readPoints(c.optJSONArray("volumePoints")),
             )
         }
         val layers = readLayers(o.optJSONArray("layers"))
@@ -338,6 +342,7 @@ object Drafts {
             o.optString("music").ifEmpty { null }, o.optInt("fps"), o.num("bitrate"),
             o.optJSONArray("beats")?.let { a -> List(a.length()) { a.getLong(it) } }.orEmpty(),
             layers, sounds, o.optBoolean("mainTrack"), o.optString("background", "black"), titles,
+            o.num("musicVolume", 1.0), o.optLong("musicFrom"), o.optLong("musicFadeIn"), o.optLong("musicFadeOut"),
         )
     }
 }

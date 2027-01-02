@@ -222,8 +222,12 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
     }
     LaunchedEffect(playing) {
         if (playing && song.mediaItemCount > 0) {
-            if (song.duration > 0) song.seekTo(vm.playheadMs % song.duration)
+            if (song.duration > 0) song.seekTo((vm.timeline.musicFromMs + vm.playheadMs) % song.duration)
             song.play()
+            while (true) {
+                song.volume = vm.timeline.musicSound()?.levelAt(vm.playheadMs)?.coerceIn(0f, 1f) ?: 1f
+                delay(33)
+            }
         } else song.pause()
     }
     LaunchedEffect(timeline) {
@@ -243,7 +247,7 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
                 val quiet = if (it.soundFade) {
                     fadeDarkness(vm.playheadMs - vm.timeline.startOf(i), it.durationMs)
                 } else 0f
-                player.volume = if (it.muted) 0f else it.volume.coerceAtMost(1f) * (1f - quiet)
+                player.volume = if (it.muted) 0f else (it.volume * pointLevel(it.volumePoints, vm.playheadMs - vm.timeline.startOf(i))).coerceAtMost(1f) * (1f - quiet)
             }
             delay(33)
         }

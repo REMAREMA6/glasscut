@@ -132,7 +132,7 @@ class EditorTest {
         tag == "denoise" -> "volume"
         tag.startsWith("font-") -> "text"
         tag.startsWith("blend-") -> "layers"
-        tag in listOf("addMusic", "removeMusic", "beat", "autoBeats", "record", "removeSound") ||
+        tag in listOf("addMusic", "removeMusic", "beat", "autoBeats", "record", "removeSound", "splitSound") ||
             tag.startsWith("sfx-") -> "music"
         tag == "addLayer" || tag == "removeLayer" -> "layers"
         tag.startsWith("sticker-") || tag.startsWith("mask-") || tag.startsWith("chroma-") -> "layers"
@@ -1374,6 +1374,96 @@ class EditorTest {
         // A second after the cut the old picture still shows through; the usual half second would be over.
         val mixed = movie.at(4000)
         assertTrue("no long transition: ${Color.red(mixed)},${Color.blue(mixed)}", Color.red(mixed) > 40 && Color.blue(mixed) > 100)
+    }
+
+    /** Loudness of [file] between two moments, in milliseconds. */
+    private fun loudness(file: File, from: Int, to: Int): Double {
+        val levels = soundLevels(app, Uri.fromFile(file).toString(), 100)
+        return (from / 100 until minOf(to / 100, levels.size)).map { levels[it].toDouble() }.average()
+    }
+
+    @Test fun musicAndClipSoundHaveVolumeAndFades() {
+        openOutside(
+            """{"clips":[{"id":1,"uri":"media_0","source":3000,"muted":true}],"music":"media_1"}""",
+            "box.mp4", "song.m4a",
+        )
+        tap("export")
+        val plain = exportTo("music-plain.mp4")
+        val full = loudness(plain, 500, 1500)
+        ui.runOnUiThread { vm.editMusic { it.copy(musicVolume = 0.4f, musicFadeOutMs = 1000) } }
+        ui.waitForIdle()
+        tap("export")
+        val quiet = exportTo("music-quiet.mp4")
+        val middle = loudness(quiet, 500, 1500)
+        assertTrue("music volume: $middle of $full", middle > full * 0.25 && middle < full * 0.55)
+        assertTrue("music fade out: ${loudness(quiet, 2700, 3000)} of $middle", loudness(quiet, 2700, 3000) < middle * 0.35)
+        // The song is two seconds long and goes round again under the last second.
+        assertTrue("music did not repeat", loudness(quiet, 2000, 2300) > middle * 0.4)
+    }
+
+    @Test fun clipSoundFollowsItsVolumeKeys() {
+        openOutside("""{"clips":[{"id":1,"uri":"media_0","source":3000,"volumePoints":[[0,1.0],[1400,1.0],[1600,0.1]]}]}""", "red.mp4")
+        tap("export")
+        val file = exportTo("clip-keys.mp4")
+        val before = loudness(file, 500, 1300)
+        assertTrue("no key: ${loudness(file, 1900, 2700)} of $before", loudness(file, 1900, 2700) < before * 0.3)
+    }
+
+    @Test fun soundsAreSplitAndDraggedOnTheTimeline() {
+        openOutside(
+            """{"clips":[{"id":1,"uri":"media_0","source":3000}],
+                "sounds":[{"id":2,"uri":"media_1","start":0,"length":2000}],
+                "titles":[{"id":3,"text":"Drag me","start":0,"length":1000}]}""",
+            "box.mp4", "song.m4a",
+        )
+        tap("titleBar0")
+        tap("done")
+        ui.onNodeWithTag("titleBar0").performTouchInput { swipe(center, center + Offset(200f, 0f), 400) }
+        ui.waitForIdle()
+        assertTrue("text not moved: ${vm.timeline.titles[0].startMs}", vm.timeline.titles[0].startMs > 300)
+        tap("sound0")
+        scrub(1000)
+        tap("splitSound")
+        assertEquals(listOf(0L, 1000L), vm.timeline.sounds.map { it.startMs })
+        assertEquals(listOf(0L, 1000L), vm.timeline.sounds.map { it.fromMs })
+        tap("done")
+        ui.onNodeWithTag("sound1").performTouchInput { swipe(center, center + Offset(150f, 0f), 400) }
+        ui.waitForIdle()
+        assertTrue("sound not moved: ${vm.timeline.sounds[1].startMs}", vm.timeline.sounds[1].startMs > 1200)
+        shot("46-sound-and-text-lanes")
+    }
+
+    @Test fun popAndRiseMoveTheTextAsItAppears() {
+        openOutside(
+            """{"clips":[{"id":1,"uri":"media_0","source":3000,"muted":true}],
+                "titles":[{"id":2,"text":"POP","start":0,"length":1500,"size":0.2,"color":"#00FF00","anim":"pop"},
+                          {"id":3,"text":"RISE","start":1500,"length":1500,"size":0.2,"color":"#00FF00","anim":"rise"}]}""",
+            "blue.mp4",
+        )
+        tap("export")
+        val movie = Movie(exportTo("pop-rise.mp4"))
+        /** Left, right and average height of the green letters. */
+        fun letters(ms: Long): Triple<Int, Int, Double> {
+            val frame = movie.frame(ms)
+            var left = frame.width
+            var right = 0
+            var sum = 0L
+            var found = 0
+            for (x in 0 until frame.width) for (y in 0 until frame.height) {
+                val p = frame.getPixel(x, y)
+                if (Color.green(p) > 60 && Color.red(p) < 120) {
+                    left = minOf(left, x); right = maxOf(right, x); sum += y; found++
+                }
+            }
+            assertTrue("no text at $ms", found > 20)
+            return Triple(left, right, sum.toDouble() / found)
+        }
+        val small = letters(33)
+        val grown = letters(800)
+        assertTrue("no pop: $small then $grown", small.second - small.first < (grown.second - grown.first) * 0.85)
+        val low = letters(1600)
+        val high = letters(2300)
+        assertTrue("no rise: ${low.third} then ${high.third}", low.third > high.third + 4)
     }
 
     @Test fun everyScreenIsBlackWhiteAndGrey() {

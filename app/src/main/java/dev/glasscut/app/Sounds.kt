@@ -65,7 +65,7 @@ fun effectFile(context: Context, key: String): File {
  * The sound as a file lasting [totalMs], silent until it starts, so it lines up in the mix.
  * Slow for long recordings: call off the main thread.
  */
-fun placedSound(context: Context, sound: Sound, totalMs: Long): Uri? {
+fun placedSound(context: Context, sound: Sound, totalMs: Long, repeat: Boolean = false): Uri? {
     var out = ShortArray(0)
     var at = 0
     var rate = 0
@@ -73,7 +73,9 @@ fun placedSound(context: Context, sound: Sound, totalMs: Long): Uri? {
     var start = 0
     var skip = 0
     var end = 0
-    val found = decodeSound(context, sound.uri) { samples, r, c, _ ->
+    var found: Boolean
+    var before: Int
+    val take: (java.nio.ShortBuffer, Int, Int) -> Unit = { samples, r, c ->
         if (out.isEmpty()) {
             rate = r
             channels = c
@@ -92,6 +94,11 @@ fun placedSound(context: Context, sound: Sound, totalMs: Long): Uri? {
             }
         }
     }
+    do {
+        before = at
+        found = decodeSound(context, sound.uri) { samples, r, c, _ -> take(samples, r, c) }
+        // A repeating sound goes round again until the place for it is full.
+    } while (repeat && found && at > before && at < minOf(end, out.size))
     if (!found || out.isEmpty()) return null
     val file = File(context.cacheDir, "placed_${sound.id}.wav")
     writeWav(file, out, out.size, rate, channels)

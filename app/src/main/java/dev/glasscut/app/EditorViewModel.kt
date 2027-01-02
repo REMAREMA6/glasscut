@@ -448,6 +448,34 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun editMusic(edit: (Timeline) -> Timeline) = change(edit(timeline))
+
+    fun splitSound() {
+        soundId?.let { change(timeline.splitSound(it, playheadMs)) }
+    }
+
+    /** Sets the selected sound's volume from the playhead on, as a volume keyframe. */
+    fun soundPoint(level: Float) = editSound { s ->
+        val at = (playheadMs - s.startMs).coerceIn(0, s.durationMs)
+        s.copy(points = (s.points.filter { it.first != at } + (at to level)).sortedBy { it.first })
+    }
+
+    /** The same for the selected clip's own sound. */
+    fun clipPoint(level: Float) {
+        val i = timeline.clips.indexOfFirst { it.id == selectedId }
+        if (i < 0) return
+        val at = (playheadMs - timeline.startOf(i)).coerceIn(0, timeline.clips[i].durationMs)
+        edit { c -> c.copy(volumePoints = (c.volumePoints.filter { it.first != at } + (at to level)).sortedBy { it.first }) }
+    }
+
+    fun moveSound(id: Long, byMs: Long) = change(timeline.copy(sounds = timeline.sounds.map {
+        if (it.id == id) it.copy(startMs = (it.startMs + byMs).coerceIn(0, timeline.durationMs)) else it
+    }))
+
+    fun moveTitle(id: Long, byMs: Long) = change(timeline.copy(titles = timeline.titles.map {
+        if (it.id == id) it.copy(startMs = (it.startMs + byMs).coerceIn(0, timeline.durationMs)) else it
+    }))
+
     fun removeSound() {
         soundId?.let { change(timeline.removeSound(it)) }
         soundId = null
