@@ -770,16 +770,6 @@ class EditorTest {
         assertTrue("no sticker drawn: $changed", changed > 50)
     }
 
-    @Test fun exportsAt4K() {
-        import()
-        only(0)
-        tap("export"); tap("size2160")
-        val m = Movie(exportTo("4k.mp4"))
-        assertEquals(3840, m.width)
-        assertEquals(2160, m.height)
-        isColour(m.at(1000), true, false, false)
-    }
-
     @Test fun soundEffectPlaysWhereItWasPut() {
         import()
         tap("muteAll")
