@@ -150,12 +150,20 @@ private fun render(
             val seen = timeline.layers.filter {
                 it.startMs < at + segment.durationMs && it.startMs + it.durationMs > at
             }
-            if (seen.isNotEmpty()) {
-                val overlays = seen.map<Layer, TextureOverlay> {
-                    LayerOverlay(it, pictures.getValue(it), at, width)
-                }
-                video += OverlayEffect(ImmutableList.copyOf(overlays))
+            // Layers go on in order; plain ones next to each other share a pass.
+            val plain = mutableListOf<TextureOverlay>()
+            fun flush() {
+                if (plain.isNotEmpty()) video += OverlayEffect(ImmutableList.copyOf(plain))
+                plain.clear()
             }
+            seen.forEach {
+                if (it.blend == "normal") plain += LayerOverlay(it, pictures.getValue(it), at, width)
+                else {
+                    flush()
+                    video += Blend(it, pictures.getValue(it), at)
+                }
+            }
+            flush()
             if (clip.text.isNotBlank()) video += textEffect(clip, height, offset)
             if (clip.fade) video += Fade(clip.durationMs, offset)
             offset += segment.durationMs

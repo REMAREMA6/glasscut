@@ -124,6 +124,7 @@ fun PhotoEditor(vm: EditorViewModel, photo: Uri, close: () -> Unit) {
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             small?.let { Image(editedPhoto(it, look, shape).asImageBitmap(), null, Modifier.fillMaxSize().testTag("photo")) }
         }
+        Column(Modifier.fillMaxWidth().glass(20).padding(10.dp)) {
         Chips {
             listOf("none" to "None", "mono" to "Mono", "warm" to "Warm", "cool" to "Cool", "invert" to "Invert")
                 .forEach { (key, label) -> Pick("photo-$key", label, look.filter == key) { look = look.copy(filter = key) } }
@@ -152,6 +153,7 @@ fun PhotoEditor(vm: EditorViewModel, photo: Uri, close: () -> Unit) {
             { val chosen = look; val cut = shape; vm.savePhoto { editedPhoto(loadPhoto(context, photo), chosen, cut) } },
             Modifier.fillMaxWidth().testTag("photoSave"), enabled = small != null && !vm.busy,
         ) { Text("Save photo") }
+        }
     }
 }
 
@@ -169,6 +171,7 @@ fun Collage(vm: EditorViewModel, photos: List<Uri>, close: () -> Unit) {
                 Image(collage(small, layout, border, 720).asImageBitmap(), null, Modifier.fillMaxSize().testTag("collagePicture"))
             }
         }
+        Column(Modifier.fillMaxWidth().glass(20).padding(10.dp)) {
         Chips {
             COLLAGES.forEach { (key, label) -> Pick("layout-$key", label, layout == key) { layout = key } }
             Pick("border", "Border", border) { border = !border }
@@ -182,5 +185,6 @@ fun Collage(vm: EditorViewModel, photos: List<Uri>, close: () -> Unit) {
             },
             Modifier.fillMaxWidth().testTag("collageSave"), enabled = small.size >= 2 && !vm.busy,
         ) { Text("Save collage") }
+        }
     }
 }

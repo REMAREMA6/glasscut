@@ -151,6 +151,10 @@ fun FrameCapture(vm: EditorViewModel, video: Uri, close: () -> Unit) {
         Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             frame?.let { Image(it, null, Modifier.fillMaxSize().testTag("capturePicture"), contentScale = ContentScale.Fit) }
         }
+        Column(
+            Modifier.fillMaxWidth().glass(20).padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
         Text("%.2f / %.2f".format(at / 1000f, length / 1000f), fontSize = 12.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
             // One frame at 30 frames a second.
@@ -166,6 +170,7 @@ fun FrameCapture(vm: EditorViewModel, video: Uri, close: () -> Unit) {
         vm.message?.let { Text(it, fontSize = 13.sp) }
         Button({ vm.captureFrame(video, at.toLong()) }, Modifier.fillMaxWidth().testTag("captureSave"), enabled = !vm.busy) {
             Text("Save frame")
+        }
         }
     }
 }

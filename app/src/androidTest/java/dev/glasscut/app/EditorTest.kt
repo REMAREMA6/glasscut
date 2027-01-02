@@ -122,11 +122,12 @@ class EditorTest {
         tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
         tag in listOf("package", "saveTemplate", "mainTrack", "filePassword") || tag.startsWith("expiry") -> "project"
         tag.startsWith("fx-") -> "fx"
-        tag.startsWith("area") -> "area"
+        tag.startsWith("area") && tag != "area" -> "area"
         tag.startsWith("bg-") -> "canvas"
         tag.startsWith("lut-") -> "filter"
         tag == "denoise" -> "volume"
         tag.startsWith("font-") -> "text"
+        tag.startsWith("blend-") -> "layers"
         tag in listOf("addMusic", "removeMusic", "beat", "autoBeats", "record", "removeSound") ||
             tag.startsWith("sfx-") -> "music"
         tag == "addLayer" || tag == "removeLayer" -> "layers"
@@ -535,7 +536,7 @@ class EditorTest {
     }
 
     private fun slide(tag: String, value: Float) {
-        if (listOf("layer", "key", "curve", "handle", "asset", "mysticker").any(tag::startsWith) && !exists(tag)) tap("layers")
+        if (listOf("layer", "key", "curve", "handle", "asset", "mysticker", "blend").any(tag::startsWith) && !exists(tag)) tap("layers")
         if (tag.startsWith("crop")) reveal(tag)
         val node = ui.onNodeWithTag(tag)
         bring(tag, node)
@@ -1133,6 +1134,8 @@ class EditorTest {
         tap("text")
         type("words", "GlassCut gg")
         tap("setText")
+        shot("45a-caption-typed")
+        assertEquals("GlassCut gg", vm.timeline.clips.single().text)
         val plain = Movie(exportTo("plain-font.mp4")).frame(1000)
         tap("font-0")
         assertTrue(vm.timeline.clips.single().font.isNotEmpty())
@@ -1143,6 +1146,117 @@ class EditorTest {
         }
         assertTrue("the caption looks the same: $differ", differ > 200)
         shot("45-font")
+    }
+
+    @Test fun blendModesMixTheLayerWithTheVideo() {
+        import()
+        only(0)
+        scrub(0)
+        tap("layers")
+        addLayerFrom("green.png")
+        // Red under green: multiplying leaves black, screening gives orange-yellow.
+        tap("blend-multiply")
+        var m = Movie(exportTo("multiply.mp4"))
+        isColour(m.at(1000), false, false, false)
+        isColour(m.at(1000, 0.05f, 0.05f), true, false, false)
+        scrub(1000)
+        ui.waitUntil(10_000) { Color.red(onScreen(0.5f, 0.5f)) < 90 }
+        shot("46-multiply")
+        tap("blend-screen")
+        m = Movie(exportTo("screen.mp4"))
+        val p = m.at(1000)
+        assertTrue("saw ${Color.red(p)},${Color.green(p)},${Color.blue(p)}", Color.red(p) > 200 && Color.green(p) > 140 && Color.blue(p) < 90)
+        isColour(m.at(1000, 0.05f, 0.05f), true, false, false)
+    }
+
+    /** Fails if anything between the system bars has a colour, apart from rows given to [skip]. */
+    private fun greys(name: String, skip: IntRange = IntRange.EMPTY) {
+        shot("tour-$name")
+        val screen = instrumentation.uiAutomation.takeScreenshot()
+        var coloured = 0
+        var where = ""
+        for (y in screen.height / 18 until screen.height * 91 / 100) {
+            if (y in skip) continue
+            for (x in 0 until screen.width) {
+                val p = screen.getPixel(x, y)
+                val most = maxOf(Color.red(p), Color.green(p), Color.blue(p))
+                val least = minOf(Color.red(p), Color.green(p), Color.blue(p))
+                if (most - least > 24) {
+                    coloured++
+                    where = "$x,$y is ${Color.red(p)},${Color.green(p)},${Color.blue(p)}"
+                }
+            }
+        }
+        assertTrue("$name has $coloured coloured pixels, such as $where", coloured < 40)
+    }
+
+    @Test fun everyScreenIsBlackWhiteAndGrey() {
+        ui.runOnUiThread {
+            vm.drafts.toList().forEach { vm.deleteDraft(it.id) }
+            vm.templates.toList().forEach { vm.deleteTemplate(it.id) }
+        }
+        greys("home")
+
+        val plain = File(app.cacheDir, "plain.png")
+        val picture = android.graphics.Bitmap.createBitmap(640, 360, android.graphics.Bitmap.Config.ARGB_8888)
+        picture.eraseColor(Color.LTGRAY)
+        plain.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        answerWith(plain)
+        tap("editPhoto")
+        ui.waitUntil(10_000) { exists("photo") }
+        greys("edit-photo")
+        tap("photoBack")
+        addFiles("halves.mp4")
+        tap("frameCapture")
+        ui.waitUntil(10_000) { exists("capturePicture") }
+        greys("frame-capture")
+        tap("captureBack")
+        // The picker drops repeats, so the second picture is its own file.
+        val other = File(app.cacheDir, "plain2.png").also { plain.copyTo(it, overwrite = true) }
+        val two = ClipData.newRawUri("p", Uri.fromFile(plain)).apply { addItem(ClipData.Item(Uri.fromFile(other))) }
+        Intents.intending(anyIntent()).respondWith(
+            Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().apply { clipData = two })
+        )
+        tap("collage")
+        ui.waitUntil(10_000) { exists("collagePicture") }
+        greys("collage")
+        tap("collageBack")
+
+        load("halves.mp4")
+        tap("clip0")
+        greys("editor")
+        listOf(
+            "canvas", "project", "export", "filter", "trim", "fx", "area", "speed", "volume", "fade", "crop",
+            "voice", "text", "music",
+        ).forEach {
+            tap(it)
+            greys(it)
+        }
+        tap("layers")
+        // The stickers are pictures the person adds, and keep their colours.
+        val stickers = ui.onNodeWithTag("sticker-star").fetchSemanticsNode().boundsInWindow
+        greys("layers", stickers.top.toInt()..stickers.bottom.toInt())
+        tap("done")
+        tap("area")
+        assertTrue(exists("area-mosaic"))
+        tap("area-blur")
+        greys("mosaic")
+        tap("done")
+        // The controls of one layer, using a grey picture.
+        answerWith(plain)
+        tap("layers")
+        tap("addLayer")
+        ui.waitUntil(10_000) { vm.timeline.layers.size == 1 }
+        val row = ui.onNodeWithTag("sticker-star").fetchSemanticsNode().boundsInWindow
+        greys("layer-controls", row.top.toInt()..row.bottom.toInt())
+        tap("done")
+        scrub(1500)
+        tap("split")
+        tap("cut1")
+        greys("transition")
+        tap("home")
+        assertTrue(exists("draft0"))
+        greys("home-with-project")
     }
 
     @Test fun transitionsShowInPreviewAndExport() {

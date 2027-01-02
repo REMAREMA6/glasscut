@@ -31,6 +31,16 @@ class KeyframeTest {
         }
     }
 
+    @Test fun blendSumsAreRight() {
+        val red = 0xFFFF0000.toInt()
+        val green = 0xFF00FF00.toInt()
+        fun mixed(mode: String) = blendPixels(mode, intArrayOf(red), intArrayOf(green))[0]
+        assertEquals(0xFF000000.toInt(), mixed("multiply"))
+        assertEquals(0xFFFFFF00.toInt(), mixed("screen"))
+        assertEquals(green, mixed("normal"))
+        assertEquals(0, blendPixels("screen", intArrayOf(red), intArrayOf(0))[0])
+    }
+
     @Test fun assetsAreSortedByKind() {
         assertEquals(listOf("luts", "fonts", "stickers", null), listOf("a.CUBE", "b.otf", "c.png", "d.txt").map(::assetFolder))
     }
