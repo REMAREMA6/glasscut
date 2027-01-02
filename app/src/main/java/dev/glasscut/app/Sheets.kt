@@ -1,5 +1,6 @@
 package dev.glasscut.app
 
+import android.net.Uri
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -103,12 +104,16 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
         when (name) {
             "canvas" -> {
                 Panel {
-                    listOf("original", "9:16", "1:1", "16:9").forEach { r ->
+                    listOf("original", "9:16", "1:1", "16:9", "4:5", "3:4", "4:3", "21:9").forEach { r ->
                         Chip("ratio$r", if (r == "original") "Original" else r, vm.timeline.ratio == r) { vm.setRatio(r) }
                     }
                 }
                 Text("Background", Modifier.padding(horizontal = 12.dp))
                 Panel {
+                    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+                        if (it != null) vm.setPictureBackground(it)
+                    }
+                    Chip("bg-picture", "Picture", backgroundUri(vm.timeline.background) != null) { pick.launch("image/*") }
                     BACKGROUNDS.forEach { (key, label) ->
                         Chip("bg-$key", label, vm.timeline.background == key) { vm.setBackground(key) }
                     }
@@ -203,6 +208,7 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
             }
             "volume" -> Panel {
                 Chip("mute", if (clip.muted) "Unmute" else "Mute", clip.muted) { vm.toggleMute() }
+                Chip("denoise", "Noise reduction", clip.denoise) { vm.edit { it.copy(denoise = !it.denoise) } }
                 listOf(0, 25, 50, 100, 200).forEach { v ->
                     Chip("volume$v", "$v%", clip.volume == v / 100f) { vm.edit { it.copy(volume = v / 100f) } }
                 }
@@ -217,6 +223,17 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                         .forEach { (key, label) ->
                             Chip("filter-$key", label, clip.filter == key) { vm.edit { it.copy(filter = key) } }
                         }
+                }
+                val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+                    if (it != null) vm.importLut(it)
+                }
+                Panel {
+                    Chip("lut-import", "Import LUT", false) { pick.launch("*/*") }
+                    Chip("lut-none", "No LUT", clip.lut.isEmpty()) { vm.edit { it.copy(lut = "") } }
+                    vm.luts.forEachIndexed { i, file ->
+                        val uri = Uri.fromFile(file).toString()
+                        Chip("lut-$i", "LUT ${i + 1}", clip.lut == uri) { vm.edit { it.copy(lut = uri) } }
+                    }
                 }
                 Column(Modifier.padding(horizontal = 12.dp)) {
                     Adjust("brightness", "Light", clip.brightness) { v -> vm.edit { it.copy(brightness = v) } }

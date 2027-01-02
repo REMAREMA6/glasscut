@@ -2,6 +2,9 @@
 
 package dev.glasscut.app
 
+import java.io.File
+import androidx.media3.effect.SingleColorLut
+import android.net.Uri
 import android.graphics.Color
 import android.graphics.Matrix
 import android.text.SpannableString
@@ -41,6 +44,7 @@ fun Clip.lookEffects(): List<Effect> = buildList {
     if (cropLeft + cropTop + cropRight + cropBottom > 0f) {
         add(Crop(-1f + 2f * cropLeft, 1f - 2f * cropRight, -1f + 2f * cropBottom, 1f - 2f * cropTop))
     }
+    if (lut.isNotEmpty()) readLut(lut)?.let { add(SingleColorLut.createFromCube(it.cube())) }
     when (filter) {
         "mono" -> add(RgbFilter.createGrayscaleFilter())
         "invert" -> add(RgbFilter.createInvertedFilter())
@@ -51,6 +55,9 @@ fun Clip.lookEffects(): List<Effect> = buildList {
     if (contrast != 0f) add(Contrast(contrast))
     if (saturation != 0f) add(HslAdjustment.Builder().adjustSaturation(saturation * 100f).build())
 }
+
+fun readLut(uri: String): Lut? =
+    runCatching { parseCube(File(requireNotNull(Uri.parse(uri).path)).readText()) }.getOrNull()
 
 /** Fades from and to black. Use a new instance for every clip. */
 class Fade(private val durationMs: Long, private val offsetMs: Long = 0) : RgbMatrix {
