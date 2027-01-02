@@ -371,7 +371,7 @@ private fun ClipTile(
         }
         if (!clip.muted) Waveform(
             clip.uri, clip.startMs, clip.endMs,
-            Modifier.align(Alignment.BottomStart).fillMaxWidth().height(16.dp), Color.White,
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().height(10.dp), Color(0x88FFFFFF),
         )
         if (width >= 48.dp) Text(
             "${"%.2f".format(clip.durationMs / 1000f)}s" +

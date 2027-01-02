@@ -130,7 +130,11 @@ fun Block(
             .testTag(tag),
         contentAlignment = Alignment.CenterStart,
     ) {
-        if (wave != null) Waveform(wave.first, wave.second, wave.second + durationMs, Modifier.matchParentSize())
+        // Low in the block and faint, so the name stays readable.
+        if (wave != null) Waveform(
+            wave.first, wave.second, wave.second + durationMs,
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().fillMaxHeight(0.45f), Color(0x99222222),
+        )
         Text(label, Modifier.padding(horizontal = if (chosen) 14.dp else 4.dp), color = Color.Black, fontSize = 10.sp, maxLines = 1)
         if (chosen) listOf(true, false).forEach { left ->
             Box(
