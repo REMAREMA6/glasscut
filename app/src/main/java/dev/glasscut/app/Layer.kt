@@ -1,9 +1,44 @@
 package dev.glasscut.app
 
 /** Where a layer is at one moment: centre in -1..1 (y upwards) and width as a share of the canvas. */
-data class Pose(val x: Float, val y: Float, val scale: Float)
+data class Pose(
+    val x: Float,
+    val y: Float,
+    val scale: Float,
+    /** Degrees clockwise. */
+    val turn: Float = 0f,
+    val opacity: Float = 1f,
+)
 
-data class Key(val atMs: Long, val x: Float, val y: Float, val scale: Float)
+data class Key(
+    val atMs: Long,
+    val x: Float,
+    val y: Float,
+    val scale: Float,
+    val turn: Float = 0f,
+    val opacity: Float = 1f,
+)
+
+const val LINEAR = "0:0:1:1"
+
+/** Speed curves between keyframes, as the two handles of a Bezier curve "x1:y1:x2:y2". */
+val CURVES = listOf(LINEAR to "Linear", "0.42:0:1:1" to "Ease in", "0:0:0.58:1" to "Ease out", "0.42:0:0.58:1" to "Ease both")
+
+fun curveHandles(curve: String): List<Float> =
+    curve.split(":").mapNotNull { it.toFloatOrNull() }.takeIf { it.size == 4 } ?: listOf(0f, 0f, 1f, 1f)
+
+/** How far along the change is when the time between two keyframes is [t] of the way through. */
+fun ease(curve: String, t: Float): Float {
+    val (x1, y1, x2, y2) = curveHandles(curve)
+    fun bezier(a: Float, b: Float, s: Float) = 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
+    var low = 0f
+    var high = 1f
+    repeat(24) {
+        val mid = (low + high) / 2
+        if (bezier(x1.coerceIn(0f, 1f), x2.coerceIn(0f, 1f), mid) < t) low = mid else high = mid
+    }
+    return bezier(y1, y2, (low + high) / 2)
+}
 
 /** A picture, video or sticker drawn on top of the main track. Times are on the timeline. */
 data class Layer(
@@ -21,20 +56,25 @@ data class Layer(
     val chroma: String = "none",
     /** Positions over time, counted from [startMs]; empty means it stays put. */
     val keys: List<Key> = emptyList(),
+    val turn: Float = 0f,
+    val curve: String = LINEAR,
 ) {
     fun visibleAt(ms: Long) = ms >= startMs && ms < startMs + durationMs
 
     fun poseAt(ms: Long): Pose {
-        if (keys.isEmpty()) return Pose(x, y, scale)
+        if (keys.isEmpty()) return Pose(x, y, scale, turn, opacity)
         val local = ms - startMs
         val next = keys.indexOfFirst { it.atMs > local }
         if (next == 0) return keys.first().pose()
         if (next < 0) return keys.last().pose()
         val a = keys[next - 1]
         val b = keys[next]
-        val t = (local - a.atMs).toFloat() / (b.atMs - a.atMs)
+        val t = ease(curve, (local - a.atMs).toFloat() / (b.atMs - a.atMs))
         fun mix(from: Float, to: Float) = from + (to - from) * t
-        return Pose(mix(a.x, b.x), mix(a.y, b.y), mix(a.scale, b.scale))
+        return Pose(
+            mix(a.x, b.x), mix(a.y, b.y), mix(a.scale, b.scale), mix(a.turn, b.turn),
+            mix(a.opacity, b.opacity).coerceIn(0f, 1f),
+        )
     }
 
     /** Records the current position as a keyframe at [ms], or removes the one already there. */
@@ -42,20 +82,23 @@ data class Layer(
         val local = (ms - startMs).coerceIn(0, durationMs)
         val near = keys.filter { kotlin.math.abs(it.atMs - local) < 100 }
         return if (near.isNotEmpty()) copy(keys = keys - near.toSet())
-        else copy(keys = (keys + Key(local, x, y, scale)).sortedBy { it.atMs })
+        else poseAt(ms).let { p ->
+            copy(keys = (keys + Key(local, p.x, p.y, p.scale, p.turn, p.opacity)).sortedBy { it.atMs })
+        }
     }
 
     /** Moves or resizes; with keyframes this edits the one at [ms], adding it if needed. */
     fun place(ms: Long, change: (Pose) -> Pose): Layer {
         val pose = change(poseAt(ms))
-        val moved = copy(x = pose.x, y = pose.y, scale = pose.scale)
+        val moved = copy(x = pose.x, y = pose.y, scale = pose.scale, turn = pose.turn, opacity = pose.opacity)
         if (keys.isEmpty()) return moved
         val local = (ms - startMs).coerceIn(0, durationMs)
         val others = keys.filter { kotlin.math.abs(it.atMs - local) >= 100 }
-        return moved.copy(keys = (others + Key(local, pose.x, pose.y, pose.scale)).sortedBy { it.atMs })
+        val key = Key(local, pose.x, pose.y, pose.scale, pose.turn, pose.opacity)
+        return moved.copy(keys = (others + key).sortedBy { it.atMs })
     }
 
-    private fun Key.pose() = Pose(x, y, scale)
+    private fun Key.pose() = Pose(x, y, scale, turn, opacity)
 }
 
 /**

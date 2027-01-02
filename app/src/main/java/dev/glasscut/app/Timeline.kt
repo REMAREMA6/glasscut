@@ -47,6 +47,8 @@ data class Clip(
     val lut: String = "",
     /** Takes steady hiss and hum out of the clip's sound. */
     val denoise: Boolean = false,
+    /** An imported font file for the caption, or empty. */
+    val font: String = "",
 ) {
     /** Stretches of the source that each play at one speed. */
     fun segments(): List<Segment> {
@@ -327,6 +329,9 @@ fun fillTemplate(template: Timeline, sources: List<Pair<String, Long>>): Timelin
 val EFFECT_NAMES = listOf(
     "none" to "None", "shake" to "Shake", "pulse" to "Pulse", "swing" to "Swing", "spin" to "Spin in",
     "flash" to "Flash", "strobe" to "Strobe",
+    "zoomin" to "Zoom in", "zoomout" to "Zoom out", "left" to "From left", "right" to "From right",
+    "up" to "From top", "down" to "From below", "bounce" to "Bounce", "wobble" to "Wobble",
+    "heartbeat" to "Heartbeat", "jitter" to "Jitter", "drift" to "Drift", "rock" to "Rock", "bloom" to "Bloom",
 )
 
 /**
@@ -352,9 +357,25 @@ fun motionAt(effect: String, localMs: Long): Motion {
         "spin" -> (localMs / 600f).coerceIn(0f, 1f).let { Motion(turn = -360f * (1f - it), scale = 0.2f + 0.8f * it) }
         "flash" -> Motion(white = (1f - localMs / 400f).coerceIn(0f, 1f))
         "strobe" -> Motion(white = if (localMs % 250 < 80) 0.85f else 0f)
+        "zoomin" -> Motion(scale = 1f + 0.8f * left(localMs))
+        "zoomout" -> Motion(scale = 1f - 0.7f * left(localMs))
+        "left" -> Motion(dx = -left(localMs))
+        "right" -> Motion(dx = left(localMs))
+        "up" -> Motion(dy = -left(localMs))
+        "down" -> Motion(dy = left(localMs))
+        "bounce" -> Motion(dy = -0.08f * kotlin.math.abs(wave(1.5f)), scale = 1.18f)
+        "wobble" -> Motion(turn = 3f * wave(6f), scale = 1.12f)
+        "heartbeat" -> (localMs % 1000).let { Motion(scale = 1f + if (it < 120 || it in 240..359) 0.1f else 0f) }
+        "jitter" -> (localMs / 66).let { Motion(0.012f * (it * 7 % 5 - 2), 0.012f * (it * 3 % 5 - 2), 1.08f) }
+        "drift" -> Motion(dx = 0.05f * wave(0.2f), scale = 1.12f)
+        "rock" -> Motion(turn = 10f * wave(0.4f), scale = 1.35f)
+        "bloom" -> Motion(scale = 1f + 0.2f * left(localMs), white = left(localMs))
         else -> Motion()
     }
 }
+
+/** What remains of the opening 600 ms, from 1 down to 0, easing out. */
+private fun left(localMs: Long): Float = (1f - localMs / 600f).coerceIn(0f, 1f).let { it * it }
 
 /**
  * Moves the layers and sounds of [next] so each stays on the moment of video it sat on in [old].

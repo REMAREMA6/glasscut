@@ -121,8 +121,10 @@ private fun render(
             video += clip.lookEffects()
             if (clip.area != "none") video += Area(clip)
             if (clip.zoom) video += Zoom(clip.durationMs, offset)
-            if (clip.effect in listOf("flash", "strobe")) video += Flash(clip.effect, offset)
-            else if (clip.effect != "none") video += Move(clip.effect, width.toFloat() / height, offset)
+            if (clip.effect in listOf("flash", "strobe", "bloom")) video += Flash(clip.effect, offset)
+            if (clip.effect !in listOf("none", "flash", "strobe")) {
+                video += Move(clip.effect, width.toFloat() / height, offset)
+            }
             val picture = backgroundUri(timeline.background)
             video += if (timeline.background == "black" || picture != null) {
                 Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)

@@ -254,6 +254,17 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                     OutlinedTextField(words, { words = it }, Modifier.weight(1f).testTag("words"), singleLine = true)
                     TextButton({ focus.clearFocus(); vm.edit { it.copy(text = words) } }, Modifier.testTag("setText")) { Text("Apply") }
                 }
+                val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+                    if (it != null) vm.importAsset(it)
+                }
+                Panel {
+                    Chip("font-import", "Import font", false) { pick.launch("*/*") }
+                    Chip("font-none", "Default font", clip.font.isEmpty()) { vm.edit { it.copy(font = "") } }
+                    vm.fonts.forEachIndexed { i, file ->
+                        val uri = Uri.fromFile(file).toString()
+                        Chip("font-$i", "Font ${i + 1}", clip.font == uri) { vm.edit { it.copy(font = uri) } }
+                    }
+                }
                 Panel {
                     listOf("Small", "Medium", "Large").forEachIndexed { i, label ->
                         Chip("textSize$i", label, clip.textSize == i) { vm.edit { it.copy(textSize = i) } }

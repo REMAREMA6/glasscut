@@ -89,7 +89,8 @@ class LayerOverlay(
         return OverlaySettings.Builder()
             .setBackgroundFrameAnchor(pose.x, pose.y)
             .setScale(size, size)
-            .setAlphaScale(if (layer.visibleAt(ms)) layer.opacity else 0f)
+            .setRotationDegrees(-pose.turn)
+            .setAlphaScale(if (layer.visibleAt(ms)) pose.opacity else 0f)
             .build()
     }
 }

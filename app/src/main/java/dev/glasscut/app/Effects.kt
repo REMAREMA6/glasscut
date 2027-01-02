@@ -2,6 +2,9 @@
 
 package dev.glasscut.app
 
+import android.text.style.MetricAffectingSpan
+import android.text.TextPaint
+import android.graphics.Typeface
 import java.io.File
 import androidx.media3.effect.SingleColorLut
 import android.net.Uri
@@ -149,11 +152,20 @@ fun textScale(size: Int): Float = when (size) { 0 -> 1f / 14; 2 -> 1f / 5; else 
 fun textHeight(place: String): Float = when (place) { "top" -> 0.65f; "bottom" -> -0.65f; else -> 0f }
 
 /** The clip's caption, sized to the output height. Use a new instance for every segment. */
+fun readFont(uri: String): Typeface? = if (uri.isEmpty()) null else
+    runCatching { Typeface.createFromFile(requireNotNull(Uri.parse(uri).path)) }.getOrNull()
+
+private class FontSpan(private val face: Typeface) : MetricAffectingSpan() {
+    override fun updateDrawState(paint: TextPaint) { paint.typeface = face }
+    override fun updateMeasureState(paint: TextPaint) { paint.typeface = face }
+}
+
 fun textEffect(clip: Clip, outputHeight: Int, offsetMs: Long): Effect {
     val text = clip.text
     val styled = SpannableString(text)
     val flags = Spanned.SPAN_INCLUSIVE_EXCLUSIVE
     styled.setSpan(ForegroundColorSpan(textColour(clip.textColor)), 0, text.length, flags)
+    readFont(clip.font)?.let { styled.setSpan(FontSpan(it), 0, text.length, flags) }
     styled.setSpan(AbsoluteSizeSpan((outputHeight * textScale(clip.textSize)).toInt()), 0, text.length, flags)
     val overlay: TextureOverlay = object : TextOverlay() {
         private var firstUs = Long.MAX_VALUE
