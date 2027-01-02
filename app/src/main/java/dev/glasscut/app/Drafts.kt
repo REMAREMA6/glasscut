@@ -65,12 +65,12 @@ object Drafts {
         val names = LinkedHashMap<String, String>()
         val used = timeline.clips.map { it.uri } + listOfNotNull(timeline.music) + timeline.sounds.map { it.uri } +
             timeline.layers.map { it.uri }.filterNot { it.startsWith("sticker:") } +
-            timeline.clips.map { it.lut }.filter { it.isNotEmpty() } + listOfNotNull(backgroundUri(timeline.background))
+            timeline.clips.flatMap { listOf(it.lut, it.font) }.filter { it.isNotEmpty() } + listOfNotNull(backgroundUri(timeline.background))
         used.forEach {
             names.getOrPut(it) { "media_${names.size}" }
         }
         val portable = timeline.copy(
-            clips = timeline.clips.map { it.copy(uri = names.getValue(it.uri), lut = names[it.lut] ?: "") },
+            clips = timeline.clips.map { it.copy(uri = names.getValue(it.uri), lut = names[it.lut] ?: "", font = names[it.font] ?: "") },
             background = backgroundUri(timeline.background)?.let { "picture:" + names.getValue(it) } ?: timeline.background,
             music = timeline.music?.let { names.getValue(it) },
             layers = timeline.layers.map { it.copy(uri = names[it.uri] ?: it.uri) },
@@ -110,7 +110,10 @@ object Drafts {
         fun local(name: String) = Uri.fromFile(File(media, name).also { require(it.exists()) }).toString()
         val timeline = portable.copy(
             clips = portable.clips.map {
-                it.copy(uri = local(it.uri), lut = if (it.lut.isEmpty()) "" else local(it.lut))
+                it.copy(
+                    uri = local(it.uri), lut = if (it.lut.isEmpty()) "" else local(it.lut),
+                    font = if (it.font.isEmpty()) "" else local(it.font),
+                )
             },
             background = backgroundUri(portable.background)?.let { "picture:" + local(it) } ?: portable.background,
             music = portable.music?.let(::local),
@@ -135,10 +138,10 @@ object Drafts {
                 .put("id", l.id).put("uri", l.uri).put("video", l.isVideo).put("start", l.startMs)
                 .put("length", l.durationMs).put("x", l.x.toDouble()).put("y", l.y.toDouble())
                 .put("scale", l.scale.toDouble()).put("opacity", l.opacity.toDouble())
-                .put("mask", l.mask).put("chroma", l.chroma)
+                .put("mask", l.mask).put("chroma", l.chroma).put("turn", l.turn.toDouble()).put("curve", l.curve)
                 .put("keys", JSONArray(l.keys.map { k ->
                     JSONObject().put("at", k.atMs).put("x", k.x.toDouble()).put("y", k.y.toDouble())
-                        .put("scale", k.scale.toDouble())
+                        .put("scale", k.scale.toDouble()).put("turn", k.turn.toDouble()).put("opacity", k.opacity.toDouble())
                 }))
         })).put("music", t.music ?: "").put("fps", t.fps).put("bitrate", t.bitrateMbps.toDouble())
         .put("clips", JSONArray(t.clips.map { c ->
@@ -156,7 +159,7 @@ object Drafts {
                 .put("textSize", c.textSize).put("textPlace", c.textPlace)
                 .put("textColor", c.textColor).put("textFadeIn", c.textFadeIn)
                 .put("transition", c.transition).put("effect", c.effect).put("area", c.area)
-                .put("areaX", c.areaX.toDouble()).put("areaY", c.areaY.toDouble()).put("areaSize", c.areaSize.toDouble()).put("lut", c.lut).put("denoise", c.denoise)
+                .put("areaX", c.areaX.toDouble()).put("areaY", c.areaY.toDouble()).put("areaSize", c.areaSize.toDouble()).put("lut", c.lut).put("denoise", c.denoise).put("font", c.font)
         }))
 
     private fun JSONObject.float(key: String) = getDouble(key).toFloat()
@@ -170,8 +173,12 @@ object Drafts {
             l.getString("mask"), l.getString("chroma"),
             List(keys.length()) {
                 val k = keys.getJSONObject(it)
-                Key(k.getLong("at"), k.float("x"), k.float("y"), k.float("scale"))
+                Key(
+                    k.getLong("at"), k.float("x"), k.float("y"), k.float("scale"),
+                    k.optDouble("turn", 0.0).toFloat(), k.optDouble("opacity", 1.0).toFloat(),
+                )
             },
+            l.optDouble("turn", 0.0).toFloat(), l.optString("curve", LINEAR),
         )
     }
 
@@ -197,7 +204,7 @@ object Drafts {
                 c.optString("textColor", "white"), c.optBoolean("textFadeIn"),
                 c.optString("transition", "none"), c.optString("effect", "none"), c.optString("area", "none"),
                 c.optDouble("areaX", 0.5).toFloat(), c.optDouble("areaY", 0.5).toFloat(),
-                c.optDouble("areaSize", 0.4).toFloat(), c.optString("lut"), c.optBoolean("denoise"),
+                c.optDouble("areaSize", 0.4).toFloat(), c.optString("lut"), c.optBoolean("denoise"), c.optString("font"),
             )
         }
         return Timeline(

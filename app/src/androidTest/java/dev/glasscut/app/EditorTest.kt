@@ -126,6 +126,7 @@ class EditorTest {
         tag.startsWith("bg-") -> "canvas"
         tag.startsWith("lut-") -> "filter"
         tag == "denoise" -> "volume"
+        tag.startsWith("font-") -> "text"
         tag in listOf("addMusic", "removeMusic", "beat", "autoBeats", "record", "removeSound") ||
             tag.startsWith("sfx-") -> "music"
         tag == "addLayer" || tag == "removeLayer" -> "layers"
@@ -534,7 +535,7 @@ class EditorTest {
     }
 
     private fun slide(tag: String, value: Float) {
-        if ((tag.startsWith("layer") || tag.startsWith("key")) && !exists(tag)) tap("layers")
+        if (listOf("layer", "key", "curve", "handle", "asset", "mysticker").any(tag::startsWith) && !exists(tag)) tap("layers")
         if (tag.startsWith("crop")) reveal(tag)
         val node = ui.onNodeWithTag(tag)
         bring(tag, node)
@@ -1059,6 +1060,89 @@ class EditorTest {
         // Hiss alone for a second, then a tone for a second, then hiss again.
         assertTrue("hiss ${part(before, 22)} to ${part(after, 22)}", part(after, 22) < part(before, 22) * 0.5)
         assertTrue("tone ${part(before, 12)} to ${part(after, 12)}", part(after, 12) > part(before, 12) * 0.7)
+    }
+
+    @Test fun layerRotatesAndFadesBetweenKeyframes() {
+        import()
+        only(0)
+        scrub(0)
+        tap("layers")
+        addLayerFrom("green.png")
+        slide("layerTurn", 90f)
+        val turned = Movie(exportTo("turned.mp4"))
+        // On its side the picture reaches further down and less far across.
+        isColour(turned.at(1000, 0.5f, 0.8f), false, true, false)
+        isColour(turned.at(1000, 0.67f, 0.5f), true, false, false)
+        scrub(0); tap("keyframe")
+        scrub(2000); slide("layerOpacity", 0f)
+        assertEquals(2, vm.timeline.layers.single().keys.size)
+        tap("curve1")
+        assertEquals("0.42:0:1:1", vm.timeline.layers.single().curve)
+        slide("handle0", 0.8f)
+        assertEquals("0.8:0.0:1.0:1.0", vm.timeline.layers.single().curve)
+        val faded = Movie(exportTo("faded.mp4"))
+        isColour(faded.at(0), false, true, false)
+        isColour(faded.at(2500), true, false, false)
+        shot("44-keyframes")
+    }
+
+    @Test fun slideAndZoomEffectsExport() {
+        import()
+        only(0)
+        tap("fx-left")
+        var m = Movie(exportTo("from-left.mp4"))
+        isColour(m.at(0), false, false, false)
+        isColour(m.at(1500), true, false, false)
+        tap("fx-zoomout")
+        m = Movie(exportTo("zoom-out.mp4"))
+        isColour(m.at(0, 0.05f, 0.05f), false, false, false)
+        isColour(m.at(1500, 0.05f, 0.05f), true, false, false)
+    }
+
+    @Test fun zipOfAssetsGivesAFontAStickerAndALut() {
+        import()
+        only(0)
+        scrub(0)
+        val face = File("/system/fonts").listFiles()!!.first {
+            it.name.startsWith("DancingScript") || it.name.startsWith("CutiveMono") || it.name.startsWith("ComingSoon")
+        }
+        val zip = File(app.cacheDir, "assets.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { out ->
+            fun put(name: String, bytes: ByteArray) {
+                out.putNextEntry(java.util.zip.ZipEntry(name)); out.write(bytes); out.closeEntry()
+            }
+            put("pack/script.ttf", face.readBytes())
+            put("pack/green.png", instrumentation.context.assets.open("green.png").use { it.readBytes() })
+            val lut = StringBuilder("LUT_3D_SIZE 2\n")
+            for (b in 0..1) for (g in 0..1) for (r in 0..1) lut.append("$r $g $b\n")
+            put("pack/same.cube", lut.toString().toByteArray())
+            put("pack/notes.txt", "ignored".toByteArray())
+        }
+        val luts = vm.luts.size
+        answerWith(zip)
+        tap("asset-import")
+        ui.waitUntil(10_000) { vm.message == "Added 3" }
+        assertEquals(1, vm.fonts.size)
+        assertEquals(1, vm.stickers.size)
+        assertEquals(luts + 1, vm.luts.size)
+        tap("mysticker-0")
+        ui.waitUntil(10_000) { vm.timeline.layers.size == 1 }
+        isColour(Movie(exportTo("my-sticker.mp4")).at(1000), false, true, false)
+        tap("removeLayer")
+        tap("done")
+        tap("text")
+        type("words", "GlassCut gg")
+        tap("setText")
+        val plain = Movie(exportTo("plain-font.mp4")).frame(1000)
+        tap("font-0")
+        assertTrue(vm.timeline.clips.single().font.isNotEmpty())
+        val styled = Movie(exportTo("new-font.mp4")).frame(1000)
+        var differ = 0
+        for (x in 0 until plain.width) for (y in 0 until plain.height) {
+            if (kotlin.math.abs(Color.green(plain.getPixel(x, y)) - Color.green(styled.getPixel(x, y))) > 100) differ++
+        }
+        assertTrue("the caption looks the same: $differ", differ > 200)
+        shot("45-font")
     }
 
     @Test fun transitionsShowInPreviewAndExport() {

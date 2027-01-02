@@ -1,5 +1,7 @@
 package dev.glasscut.app
 
+import android.net.Uri
+import androidx.compose.ui.draw.rotate
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -90,7 +92,8 @@ fun LayerPreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
                     Modifier
                         .offset(width * (pose.x / 2), height * (-pose.y / 2))
                         .requiredSize(w, w * (it.height.toFloat() / it.width))
-                        .alpha(layer.opacity),
+                        .rotate(pose.turn)
+                        .alpha(pose.opacity),
                     contentScale = ContentScale.FillBounds,
                 )
             }
@@ -173,6 +176,13 @@ fun LayerPanel(vm: EditorViewModel) {
             Choice("addLayer", "Add photo or video") {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
+            val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+                if (it != null) vm.importAsset(it)
+            }
+            Choice("asset-import", "Import assets") { pick.launch("*/*") }
+            vm.stickers.forEachIndexed { i, file ->
+                Choice("mysticker-$i", "Sticker ${i + 1}") { vm.addLayerFile(Uri.fromFile(file)) }
+            }
             STICKERS.forEach { (name, emoji) -> Choice("sticker-$name", emoji) { vm.addSticker(emoji) } }
         }
         val layer = vm.layer ?: return@Column
@@ -181,7 +191,22 @@ fun LayerPanel(vm: EditorViewModel) {
         Setting("layerX", "Across", pose.x, -1f..1f) { v -> vm.editLayer { it.place(now) { p -> p.copy(x = v) } } }
         Setting("layerY", "Up", pose.y, -1f..1f) { v -> vm.editLayer { it.place(now) { p -> p.copy(y = v) } } }
         Setting("layerScale", "Size", pose.scale, 0.1f..1f) { v -> vm.editLayer { it.place(now) { p -> p.copy(scale = v) } } }
-        Setting("layerOpacity", "Opacity", layer.opacity, 0f..1f) { v -> vm.editLayer { it.copy(opacity = v) } }
+        Setting("layerOpacity", "Opacity", pose.opacity, 0f..1f) { v -> vm.editLayer { it.place(now) { p -> p.copy(opacity = v) } } }
+        Setting("layerTurn", "Rotate", pose.turn, -180f..180f) { v -> vm.editLayer { it.place(now) { p -> p.copy(turn = v) } } }
+        if (layer.keys.isNotEmpty()) {
+            Choices {
+                CURVES.forEachIndexed { i, (curve, label) ->
+                    Choice("curve$i", label, layer.curve == curve) { vm.editLayer { it.copy(curve = curve) } }
+                }
+            }
+            val handles = curveHandles(layer.curve)
+            listOf("Start time", "Start value", "End time", "End value").forEachIndexed { i, label ->
+                Setting("handle$i", label, handles[i], 0f..1f) { v ->
+                    val next = handles.toMutableList().also { it[i] = v }
+                    vm.editLayer { it.copy(curve = next.joinToString(":")) }
+                }
+            }
+        }
         Choices {
             listOf("none" to "No mask", "circle" to "Circle", "rounded" to "Rounded").forEach { (key, label) ->
                 Choice("mask-$key", label, layer.mask == key) { vm.editLayer { it.copy(mask = key) } }

@@ -1,5 +1,6 @@
 package dev.glasscut.app
 
+import android.provider.OpenableColumns
 import android.app.Application
 import android.content.ContentValues
 import android.content.Intent
@@ -299,25 +300,41 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBackground(key: String) = change(timeline.copy(background = key))
 
-    /** Imported colour tables, newest last. */
-    var luts by mutableStateOf(listLuts())
+    /** Imported colour tables, fonts and stickers, newest last. */
+    var luts by mutableStateOf(listAssets("luts"))
+        private set
+    var fonts by mutableStateOf(listAssets("fonts"))
+        private set
+    var stickers by mutableStateOf(listAssets("stickers"))
         private set
 
-    private fun listLuts(): List<File> =
-        File(getApplication<Application>().filesDir, "luts").listFiles()?.sortedBy { it.lastModified() }.orEmpty()
+    private fun listAssets(kind: String): List<File> =
+        File(getApplication<Application>().filesDir, kind).listFiles()?.sortedBy { it.lastModified() }.orEmpty()
+
+    private fun nameOf(uri: Uri): String {
+        val shown = runCatching {
+            getApplication<Application>().contentResolver
+                .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()
+        return shown ?: uri.lastPathSegment.orEmpty()
+    }
+
+    /** Adds a font, sticker, LUT or a zip of them; returns the new files. */
+    fun importAsset(uri: Uri): List<File> {
+        val app = getApplication<Application>()
+        val added = runCatching {
+            app.contentResolver.openInputStream(uri)!!.use { addAssets(app.filesDir, nameOf(uri), it) }
+        }.getOrDefault(emptyList())
+        luts = listAssets("luts")
+        fonts = listAssets("fonts")
+        stickers = listAssets("stickers")
+        message = if (added.isEmpty()) "No fonts, stickers or LUTs found in that file" else "Added ${added.size}"
+        return added
+    }
 
     fun importLut(uri: Uri) {
-        val app = getApplication<Application>()
-        val text = runCatching {
-            app.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
-        }.getOrNull()
-        if (text == null || parseCube(text) == null) {
-            message = "That is not a 3D .cube file"
-            return
-        }
-        val folder = File(app.filesDir, "luts").apply { mkdirs() }
-        val file = File(folder, "lut_${System.currentTimeMillis()}.cube").apply { writeText(text) }
-        luts = listLuts()
+        val file = importAsset(uri).firstOrNull { it.parentFile?.name == "luts" } ?: return
         edit { it.copy(lut = Uri.fromFile(file).toString()) }
     }
 

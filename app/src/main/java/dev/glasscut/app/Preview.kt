@@ -1,5 +1,6 @@
 package dev.glasscut.app
 
+import androidx.compose.ui.text.font.FontFamily
 import android.graphics.Bitmap
 import android.graphics.ColorMatrix
 import androidx.compose.foundation.Image
@@ -212,6 +213,7 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                         .offset(y = canvas.second * (-textHeight(clip.textPlace) / 2f))
                         .alpha(if (clip.textFadeIn) (local / (2f * FADE_MS)).coerceIn(0f, 1f) else 1f),
                     color = Color(textColour(clip.textColor)),
+                    fontFamily = remember(clip.font) { readFont(clip.font)?.let { FontFamily(it) } },
                     fontSize = with(density) { (canvas.second * textScale(clip.textSize)).toSp() },
                 )
             }
