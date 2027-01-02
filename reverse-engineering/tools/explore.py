@@ -22,10 +22,11 @@ def dump():
     nodes = []
     for n in root.iter("node"):
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", n.get("bounds"))[:4])
-        label = n.get("text") or n.get("content-desc") or ""
+        own = n.get("text") or n.get("content-desc") or ""
+        label = own
         if not label:
             label = " ".join(c.get("text") or c.get("content-desc") or "" for c in n.iter("node")).strip()
-        nodes.append(dict(label=label[:60], click=n.get("clickable") == "true", pkg=n.get("package"),
+        nodes.append(dict(label=label[:60], own=own, click=n.get("clickable") == "true", pkg=n.get("package"),
                           x=(x1 + x2) // 2, y=(y1 + y2) // 2, w=x2 - x1, h=y2 - y1))
     return nodes
 
@@ -39,46 +40,57 @@ def labels(nodes):
 def tap(n, wait=2.5):
     adb("shell", "input", "tap", str(n["x"]), str(n["y"])); time.sleep(wait)
 
-ENTRY = [r"^(allow|allow all|while using the app|ok|got it|skip|continue|accept|agree)\b",
-         r"(new project|create project|new video|^new$|create new|start editing|^create$)",
-         r"(pick|select|choose|import|open|add)\b.*(video|media|clip|file)?",
-         r"^(done|next|confirm|add|import)\b"]
+# What to tap, in order, to reach the editor of each app. PICK means choose the test video.
+STEPS = {
+    "clearcut": [r"^New project$", r"^Blank Project$", r"^(Add media|Import media|Add video|Add clip|Add|Media|Import)$", "PICK", r"^(Add|Done|Select|Import)( \(1\))?$"],
+    "librecuts": [r"^Get Started$", r"(New Project|New project|Create|Start Editing|Open Video|Import|^\+$|^Add$)", "PICK", r"^(Add|Done|Select|Next|Import|Create)( \(1\))?$"],
+    "open-video-editor": [r"^Video$", "PICK", r"^(Add|Done|Select)$"],
+}
+name = os.path.basename(out)
+
+def find(nodes, pat):
+    hit = [n for n in nodes if re.search(pat, n["own"].strip(), re.I)]
+    return min(hit, key=lambda n: n["w"] * n["h"]) if hit else None
+
+def unstick(nodes):
+    w = find([n for n in nodes if "isn't responding" not in n["own"]], r"^(Wait|While using the app|Allow|Allow all)$")
+    if w:
+        tap(w, 5)
+    return bool(w)
+
+def pick(nodes):
+    v = find(nodes, r"(sample\.mp4|video taken|media taken)")
+    if v:
+        tap(v, 5)
+    else:
+        adb("shell", "input", "tap", "100", "1150"); time.sleep(5)
 
 def enter():
-    """Tap the obvious buttons, and pick a video in the system picker, until the editor shows."""
     adb("shell", "am", "force-stop", pkg)
-    adb("shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(8)
-    seen = []
-    for step in range(16):
-        nodes = dump(); shot(f"enter{step:02d}")
-        say(f"enter{step:02d}", labels(nodes))
-        stuck = [n for n in nodes if n["label"] == "Wait" and n["click"]]
-        if stuck:
-            tap(stuck[0], 8); continue
-        picker = nodes and nodes[0]["pkg"] != pkg
-        target = None
-        if picker:
-            vids = [n for n in nodes if re.search(r"(video taken|\.mp4|^video)", n["label"], re.I) and n["click"] | (n["w"] > 100)]
-            target = vids[0] if vids else None
-        if not target:
-            for pat in ENTRY:
-                hit = [n for n in nodes if re.search(pat, n["label"], re.I) and n["w"] < 1200 and n["h"] < 600
-                       and (n["label"], n["y"]) not in seen]
-                if hit:
-                    target = hit[-1] if picker else hit[0]; break
-        if not target:
-            break
-        seen.append((target["label"], target["y"]))
-        say("  tap", target["label"]); tap(target, 3.5)
+    adb("shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(10)
+    for i, step in enumerate(STEPS[name]):
+        nodes = dump()
+        while unstick(nodes):
+            nodes = dump()
+        shot(f"enter{i:02d}")
+        say(f"enter{i:02d} want {step}:", [n["own"] for n in nodes if n["own"]])
+        if step == "PICK":
+            pick(nodes)
+        else:
+            t = find(nodes, step)
+            if t:
+                say("  tap", t["own"]); tap(t, 5)
+            else:
+                say("  not found")
 
 enter()
 time.sleep(3)
 editor = dump(); shot("editor")
-say("EDITOR", labels(editor))
-tools = [n for n in editor if n["click"] and n["pkg"] == pkg]
+say("EDITOR", [n["own"] for n in editor if n["own"]])
+tools = [n for n in editor if n["click"] and n["pkg"] == pkg and n["w"] * n["h"] < 200000]
 say("TOOLS", [(n["label"], n["x"], n["y"]) for n in tools])
 done = 0
-for i, t in enumerate(tools[:30]):
+for i, t in enumerate(tools[:45]):
     if re.search(r"(back|close|export|save|delete|share)", t["label"], re.I):
         continue
     tap(t)
