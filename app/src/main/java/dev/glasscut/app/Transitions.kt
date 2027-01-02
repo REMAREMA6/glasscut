@@ -9,6 +9,8 @@ import android.graphics.Color
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -130,6 +132,59 @@ fun transitionPicture(transition: Transition, old: Bitmap): Bitmap {
         "zoom" -> {
             canvas.scale(1f + p, 1f + p, w / 2f, h / 2f)
             canvas.drawBitmap(old, 0f, 0f, paint)
+        }
+        "slideright" -> canvas.drawBitmap(old, w * p, 0f, paint)
+        "slideup" -> canvas.drawBitmap(old, 0f, -h * p, paint)
+        "slidedown" -> canvas.drawBitmap(old, 0f, h * p, paint)
+        "wiperight", "wipeup", "wipedown" -> {
+            when (transition.kind) {
+                "wiperight" -> canvas.clipRect(0f, 0f, w * (1f - p), h.toFloat())
+                "wipeup" -> canvas.clipRect(0f, 0f, w.toFloat(), h * (1f - p))
+                else -> canvas.clipRect(0f, h * p, w.toFloat(), h.toFloat())
+            }
+            canvas.drawBitmap(old, 0f, 0f, paint)
+        }
+        "circle" -> {
+            val hole = Path().apply { addCircle(w / 2f, h / 2f, p * kotlin.math.hypot(w / 2f, h / 2f), Path.Direction.CW) }
+            canvas.clipOutPath(hole)
+            canvas.drawBitmap(old, 0f, 0f, paint)
+        }
+        "blinds", "checker", "clock" -> {
+            val keep = Path()
+            if (transition.kind == "blinds") for (i in 0 until 8) {
+                keep.addRect(0f, h * (i + p) / 8f, w.toFloat(), h * (i + 1) / 8f, Path.Direction.CW)
+            } else if (transition.kind == "checker") {
+                // Every other square goes in the first half, the rest in the second.
+                for (x in 0 until 8) for (y in 0 until 8) {
+                    val q = (p * 2 - (x + y) % 2).coerceIn(0f, 1f)
+                    keep.addRect(w * (x + q) / 8f, h * y / 8f, w * (x + 1) / 8f, h * (y + 1) / 8f, Path.Direction.CW)
+                }
+            } else {
+                val r = kotlin.math.hypot(w.toFloat(), h.toFloat())
+                keep.moveTo(w / 2f, h / 2f)
+                keep.arcTo(RectF(w / 2f - r, h / 2f - r, w / 2f + r, h / 2f + r), -90f + 360f * p, (360f * (1f - p)).coerceAtMost(359.9f))
+                keep.close()
+            }
+            canvas.clipPath(keep)
+            canvas.drawBitmap(old, 0f, 0f, paint)
+        }
+        "spin" -> {
+            canvas.rotate(180f * p, w / 2f, h / 2f)
+            canvas.scale(1f - p, 1f - p, w / 2f, h / 2f)
+            canvas.drawBitmap(old, 0f, 0f, paint)
+        }
+        "shrink" -> {
+            canvas.scale(1f - p, 1f - p, w / 2f, h / 2f)
+            canvas.drawBitmap(old, 0f, 0f, paint)
+        }
+        "squeeze" -> {
+            canvas.scale(1f - p, 1f, w / 2f, h / 2f)
+            canvas.drawBitmap(old, 0f, 0f, paint)
+        }
+        "split" -> {
+            val half = w / 2
+            canvas.drawBitmap(old, Rect(0, 0, half, h), RectF(-half * p, 0f, half - half * p, h.toFloat()), paint)
+            canvas.drawBitmap(old, Rect(half, 0, w, h), RectF(half + half * p, 0f, w + half * p, h.toFloat()), paint)
         }
         else -> canvas.drawBitmap(old, 0f, 0f, paint)
     }

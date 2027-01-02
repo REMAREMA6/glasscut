@@ -86,3 +86,44 @@ In the editor: the **...** menu, **Save changes only**. The zip in Downloads hol
 
 - `project.json`: the edit as it is now. Files appear by name, and `files` gives each one's size in bytes.
 - `changes.txt`: one line for each thing added, removed, reordered or altered since the project was opened.
+
+## Looks, masks and adjustment layers
+
+A clip may have `look`, `mask`, `curvePoints`, `bass`, `mid`, `treble`, `reverb` and `voice`.
+
+`look` is an object, or the name of a preset. Every field is optional:
+
+- `exposure`, `temperature`, `tint`, `highlights`, `shadows`: -1 to 1
+- `curve`: five output levels (0 to 1) for input 0, 0.25, 0.5, 0.75 and 1
+- `shadowColor`, `midColor`, `highColor`: `#RRGGBB`; `#808080` changes nothing
+- `grain`, `glow`, `vignette`, `sharpen`: 0 to 1
+- `zoomBlur`, `motionBlur`, `rgbSplit`, `glitch`: 0 to 1, held for the whole item; `blurAngle` in degrees
+
+A top-level `presets` object names looks: `{"presets": {"dusk": {"exposure": -0.3}}}`.
+
+`mask`: `{"points": [[x, y], ...], "feather": 0.02, "invert": false, "keys": [{"at": ms, "dx": 0, "dy": 0, "scale": 1}]}`.
+Points are shares of the picture from the top left. The look applies inside (outside with `invert`).
+`keys` are tracking points set by hand, timed from the start of the clip or adjustment.
+
+Top-level `adjustments`: `[{"id", "start", "length", "look", "mask", "track"}]`. Each changes everything
+under it on the timeline; text stays on top.
+
+## Speed, crop and hits
+
+- `curvePoints`: `[[place, speed], ...]`, place from 0 to 1 along the clip's used part. Replaces `curve`.
+- Clip `keys` also take `cropLeft`, `cropTop`, `cropRight`, `cropBottom`: shares of the frame blacked out.
+- `hits` kinds: `shake`, `punch`, `flash`, `whip`, `glitch`, `zoomblur`, `motionblur`.
+
+## Tracks and sound
+
+- Sounds, titles, layers and adjustments take `track` (row from 1; 0 or absent: first free row). Higher
+  layer rows draw on top. Items may overlap in time.
+- Video layers take `from`: milliseconds into the file where they start.
+- Sounds take `bass`, `mid`, `treble` (-12 to 12 dB), `reverb` (0 to 1), `voice` and `duck`.
+  `duck` below 1 lowers that sound to that level while any sound or clip with `voice` is heard.
+
+## Transitions
+
+`transition`: `none`, `dissolve`, `black`, `white`, `slide`, `slideright`, `slideup`, `slidedown`, `wipe`,
+`wiperight`, `wipeup`, `wipedown`, `circle`, `blinds`, `checker`, `clock`, `spin`, `shrink`, `squeeze`,
+`split`, `zoom`. `transitionMs`: 100 to 3000.

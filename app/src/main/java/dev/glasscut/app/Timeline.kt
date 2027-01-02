@@ -56,11 +56,26 @@ data class Clip(
     val transitionMs: Long = TRANSITION_MS,
     /** Volume of the clip's own sound over time, as (milliseconds into the clip, level). */
     val volumePoints: List<Pair<Long, Float>> = emptyList(),
+    /** Colour and texture, limited to [mask] when there is one. */
+    val look: Look = Look(),
+    val mask: Mask? = null,
+    /** Speed points as (place from 0 to 1, speed), anywhere along the clip; used instead of [curve]. */
+    val curvePoints: List<Pair<Float, Float>> = emptyList(),
+    val eq: Eq = Eq(),
+    /** Its sound is speech, which ducking sounds make way for. */
+    val voice: Boolean = false,
 ) {
     /** Stretches of the source that each play at one speed. */
     fun segments(): List<Segment> {
-        if (curve.size < 2) return listOf(Segment(startMs, endMs, speed))
         val length = endMs - startMs
+        if (curvePoints.size >= 2) return List(POINT_STEPS) { i ->
+            Segment(
+                startMs + length * i / POINT_STEPS,
+                startMs + length * (i + 1) / POINT_STEPS,
+                speedOn(curvePoints, (i + 0.5f) / POINT_STEPS),
+            )
+        }
+        if (curve.size < 2) return listOf(Segment(startMs, endMs, speed))
         return List(STEPS) { i ->
             Segment(
                 startMs + length * i / STEPS,
@@ -99,6 +114,16 @@ data class Clip(
 
     /** The same clip cut to [from]..[to], keeping the shape of its speed curve over that part. */
     fun part(from: Long, to: Long): Clip {
+        if (curvePoints.size >= 2) {
+            val whole = (endMs - startMs).toFloat()
+            val a = (from - startMs) / whole
+            val b = (to - startMs) / whole
+            val inside = curvePoints.filter { it.first > a && it.first < b }.map { (it.first - a) / (b - a) to it.second }
+            return copy(
+                startMs = from, endMs = to,
+                curvePoints = listOf(0f to speedOn(curvePoints, a)) + inside + (1f to speedOn(curvePoints, b)),
+            )
+        }
         if (curve.size < 2) return copy(startMs = from, endMs = to)
         val length = (endMs - startMs).toFloat()
         val points = List(curve.size) { i ->
@@ -108,11 +133,21 @@ data class Clip(
         return copy(startMs = from, endMs = to, curve = points)
     }
 
-    companion object { const val STEPS = 8 }
+    companion object { const val STEPS = 8; const val POINT_STEPS = 24 }
 }
 
 data class Segment(val startMs: Long, val endMs: Long, val speed: Float) {
     val durationMs: Long get() = ((endMs - startMs) / speed).toLong()
+}
+
+/** Speed at [at] (0 to 1) along a curve of points; the first and last hold outside them. */
+fun speedOn(points: List<Pair<Float, Float>>, at: Float): Float {
+    val next = points.indexOfFirst { it.first > at }
+    if (next == 0) return points.first().second
+    if (next < 0) return points.last().second
+    val (a, from) = points[next - 1]
+    val (b, to) = points[next]
+    return from + (to - from) * (at - a) / (b - a)
 }
 
 /** Straight-line speed between points; [at] runs from 0 to 1. */
@@ -136,6 +171,13 @@ data class Sound(
     val fadeOutMs: Long = 0,
     /** Volume over time as (milliseconds into the sound, level), multiplied with [volume]. */
     val points: List<Pair<Long, Float>> = emptyList(),
+    val eq: Eq = Eq(),
+    /** Its sound is speech, which ducking sounds make way for. */
+    val voice: Boolean = false,
+    /** Level to drop to while speech is heard; 1 does not duck. */
+    val duck: Float = 1f,
+    /** Timeline row, from 1; 0 takes the first free one. */
+    val track: Int = 0,
 ) {
     fun levelAt(localMs: Long): Float {
         var level = volume
@@ -174,7 +216,37 @@ data class Timeline(
     val musicFromMs: Long = 0,
     val musicFadeInMs: Long = 0,
     val musicFadeOutMs: Long = 0,
+    val adjustments: List<Adjustment> = emptyList(),
 ) {
+    fun addAdjustment(startMs: Long, lengthMs: Long): Timeline =
+        copy(adjustments = adjustments + Adjustment(nextId, startMs, lengthMs), nextId = nextId + 1)
+
+    /**
+     * Sets a timed item's start and length, keeping inside what its file holds. Moving the front edge
+     * of a sound or video overlay starts it later in its file, so what is heard or seen stays in time.
+     */
+    fun retime(id: Long, startMs: Long, lengthMs: Long): Timeline {
+        val start = startMs.coerceAtLeast(0)
+        val length = lengthMs.coerceAtLeast(MIN_MS)
+        fun trimmedBy(oldStart: Long, oldLength: Long) =
+            if (start + length == oldStart + oldLength) start - oldStart else 0L
+        return copy(
+            sounds = sounds.map {
+                if (it.id != id) it else it.copy(
+                    startMs = start, durationMs = length, fromMs = (it.fromMs + trimmedBy(it.startMs, it.durationMs)).coerceAtLeast(0),
+                )
+            },
+            titles = titles.map { if (it.id == id) it.copy(startMs = start, durationMs = length) else it },
+            layers = layers.map {
+                if (it.id != id) it else it.copy(
+                    startMs = start, durationMs = length,
+                    fromMs = if (it.isVideo) (it.fromMs + trimmedBy(it.startMs, it.durationMs)).coerceAtLeast(0) else 0,
+                )
+            },
+            adjustments = adjustments.map { if (it.id == id) it.copy(startMs = start, durationMs = length) else it },
+        )
+    }
+
     /** The music as a sound over the whole video, or null when it plays untouched. */
     fun musicSound(): Sound? {
         val uri = music ?: return null
@@ -459,6 +531,7 @@ fun followClips(old: Timeline, next: Timeline): Timeline {
         layers = next.layers.mapNotNull { l -> moved(l.startMs)?.let { l.copy(startMs = it) } },
         sounds = next.sounds.mapNotNull { s -> moved(s.startMs)?.let { s.copy(startMs = it) } },
         titles = next.titles.mapNotNull { t -> moved(t.startMs)?.let { t.copy(startMs = it) } },
+        adjustments = next.adjustments.mapNotNull { a -> moved(a.startMs)?.let { a.copy(startMs = it) } },
     )
 }
 
@@ -485,6 +558,10 @@ const val TRANSITION_MS = 500L
 val TRANSITIONS = listOf(
     "none" to "None", "dissolve" to "Dissolve", "black" to "Fade black", "white" to "Fade white",
     "slide" to "Slide", "wipe" to "Wipe", "zoom" to "Zoom",
+    "slideright" to "Slide right", "slideup" to "Slide up", "slidedown" to "Slide down",
+    "wiperight" to "Wipe right", "wipeup" to "Wipe up", "wipedown" to "Wipe down", "circle" to "Circle",
+    "blinds" to "Blinds", "checker" to "Checks", "clock" to "Clock", "spin" to "Spin", "shrink" to "Shrink",
+    "squeeze" to "Squeeze", "split" to "Split open",
 )
 
 private val DIPS = setOf("black", "white")
@@ -494,7 +571,7 @@ private val DIPS = setOf("black", "white")
  * everything, to 1, where only the clip shows. [from] is the clip whose last frame is drawn.
  */
 data class Transition(val kind: String, val progress: Float, val from: Int) {
-    val opacity: Float get() = if (kind == "slide" || kind == "wipe") 1f else 1f - progress
+    val opacity: Float get() = if (kind in listOf("dissolve", "black", "white", "zoom", "spin", "shrink")) 1f - progress else 1f
 }
 
 /** Finds sudden jumps in loudness. [levels] holds one peak per [windowMs]. */

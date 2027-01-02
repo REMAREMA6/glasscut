@@ -32,7 +32,7 @@ class LayerPictures(private val context: Context, private val layer: Layer) {
 
     @Synchronized
     fun at(localMs: Long): Bitmap {
-        val step = if (layer.isVideo) localMs.coerceIn(0, layer.durationMs) / 33 else 0L
+        val step = if (layer.isVideo) (layer.fromMs + localMs.coerceIn(0, layer.durationMs)) / 33 else 0L
         last?.let { if (step == lastStep) return it }
         val raw = when {
             layer.uri.startsWith("sticker:") -> sticker(layer.uri.removePrefix("sticker:"))

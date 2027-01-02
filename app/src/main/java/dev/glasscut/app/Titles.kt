@@ -31,6 +31,7 @@ data class Title(
     /** "none", "fade", "pop" or "rise". */
     val anim: String = "none",
     val font: String = "",
+    val track: Int = 0,
 ) {
     fun visibleAt(ms: Long) = ms >= startMs && ms < startMs + durationMs
 

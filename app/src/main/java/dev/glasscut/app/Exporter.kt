@@ -80,11 +80,15 @@ fun export(
     onDone: (Result<Uri>) -> Unit,
 ) {
     val heard = timeline.sounds.filter { it.startMs < timeline.durationMs }
+    // Higher rows go on top.
+    @Suppress("NAME_SHADOWING")
+    val timeline = timeline.copy(layers = timeline.layers.sortedBy { it.track })
     val music = timeline.musicSound()
     if (heard.isEmpty() && music == null) return render(context, timeline, emptyList(), keep, onDone)
     thread {
         val placed = runCatching {
-            heard.mapNotNull { placedSound(context, it, timeline.durationMs) } +
+            val speech = if (heard.any { it.duck < 1f }) voiceSpans(context, timeline) else emptyList()
+            heard.mapNotNull { placedSound(context, it, timeline.durationMs, speech = speech) } +
                 listOfNotNull(music?.let { placedSound(context, it, timeline.durationMs, repeat = true) })
         }
         Handler(Looper.getMainLooper()).post {
@@ -119,6 +123,7 @@ private fun render(
                 audio += SonicAudioProcessor().apply { setSpeed(segment.speed); setPitch(clip.pitch) }
             }
             if (clip.denoise) audio.add(0, DenoiseAudio())
+            if (!clip.eq.isFlat) audio += ToneProcessor(clip.eq)
             val level = if (clip.muted) 0f else clip.volume
             if (level != 1f) audio += gain(level)
             if (clip.soundFade) audio += SoundFade(clip.durationMs, offset)
@@ -156,6 +161,10 @@ private fun render(
                     TransitionOverlay(context, timeline, index, offset, width, height)
                 ))
             }
+            if (clip.isShaded) {
+                val from = offset
+                video += LookEffect(from) { clip.shadeAt(it) }
+            }
             val seen = timeline.layers.filter {
                 it.startMs < at + segment.durationMs && it.startMs + it.durationMs > at
             }
@@ -173,6 +182,14 @@ private fun render(
                 }
             }
             flush()
+            // Adjustment layers treat everything under them; text goes on afterwards.
+            timeline.adjustments.filter { it.startMs < at + segment.durationMs && it.startMs + it.durationMs > at }
+                .sortedBy { it.track }.forEach { a ->
+                    video += LookEffect(at) { ms ->
+                        if (a.visibleAt(ms)) Shade(a.look, a.mask, ms - a.startMs, seed = (ms / 33 % 97) / 97f + 0.013f)
+                        else Shade(Look())
+                    }
+                }
             val titles = timeline.titles.filter {
                 it.startMs < at + segment.durationMs && it.startMs + it.durationMs > at
             }

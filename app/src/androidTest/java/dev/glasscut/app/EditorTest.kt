@@ -1838,4 +1838,333 @@ class EditorTest {
         assertTrue("no sound track in $kinds", kinds.any { it.startsWith("audio/") })
         tracks.release()
     }
+
+    // software-rules, on the running app.
+
+    /** Presses something wherever it is, without scrolling to it. */
+    private fun press(tag: String) {
+        ui.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitForIdle()
+    }
+
+    private fun set(tag: String, value: Float) {
+        ui.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.SetProgress) { it(value) }
+        ui.waitForIdle()
+    }
+
+    private fun area(tag: String) = ui.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+    private fun red(p: Int) = Color.red(p)
+    private fun clipJson(id: Int, media: Int, more: String = "") =
+        """{"id":$id,"uri":"media_$media","source":3000,"muted":true$more}"""
+
+    @Test fun rule01_tracks() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0)}],
+                "layers":[{"id":2,"uri":"media_1","video":false,"start":0,"length":2000,"scale":1.0},
+                          {"id":3,"uri":"media_2","video":true,"start":0,"length":1000,"scale":0.5,"from":1600}],
+                "sounds":[{"id":4,"uri":"media_3","start":0,"length":2000},{"id":5,"uri":"media_3","start":500,"length":1500}],
+                "titles":[{"id":6,"text":"one","start":0,"length":2000},{"id":7,"text":"two","start":500,"length":2000,"y":0.6}]}""",
+            "red.mp4", "green.png", "twotone.mp4", "song.m4a",
+        )
+        shot("60-tracks")
+        listOf("layer" to 2, "sound" to 2, "titleBar" to 2).forEach { (tag, n) ->
+            val boxes = (0 until n).map { area("$tag$it") }
+            assertTrue("$tag rows overlap: $boxes", !boxes[0].overlaps(boxes[1]))
+        }
+        tap("export")
+        val movie = Movie(exportTo("tracks.mp4"))
+        // The second overlay is on top and starts part-way into its file, in the blue part.
+        isColour(movie.at(300), false, false, true)
+        assertTrue(Color.green(movie.at(1500)) > 150)
+    }
+
+    @Test fun rule02_dragTrimSnap() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0)}],"beats":[2000],
+                "sounds":[{"id":2,"uri":"media_1","start":0,"length":1000}]}""",
+            "red.mp4", "song.m4a",
+        )
+        ui.waitUntil(10_000) { exists("wave") }
+        val perMs = area("sound0").width / 1000f
+        ui.onNodeWithTag("sound0").performTouchInput {
+            down(center); moveBy(Offset(900 * perMs, 0f)); up()
+        }
+        ui.waitForIdle()
+        assertEquals("the end snaps to the beat", 1000L, vm.timeline.sounds.single().startMs)
+        press("sound0"); press("done")
+        shot("61-chosen-sound")
+        ui.onNodeWithTag("sound0-right").performTouchInput {
+            down(center); moveBy(Offset(500 * perMs, 0f)); up()
+        }
+        ui.waitForIdle()
+        near(1500, vm.timeline.sounds.single().durationMs)
+        ui.onNodeWithTag("sound0-left").performTouchInput {
+            down(center); moveBy(Offset(400 * perMs, 0f)); up()
+        }
+        ui.waitForIdle()
+        near(1400, vm.timeline.sounds.single().startMs)
+        near(400, vm.timeline.sounds.single().fromMs)
+    }
+
+    @Test fun rule04_duck() {
+        openOutside(
+            """{"clips":[{"id":1,"uri":"media_0","source":3000,"volume":0.0,"voice":true}],
+                "sounds":[{"id":2,"uri":"media_1","start":0,"length":2000,"duck":0.2}]}""",
+            "twotone.mp4", "song.m4a",
+        )
+        tap("export")
+        val file = exportTo("duck.mp4")
+        val under = loudness(file, 300, 1300)
+        val after = loudness(file, 1900, 2000)
+        assertTrue("ducked $under, after $after", under < after * 0.45 && under > 0)
+    }
+
+    @Test fun rule05_toneAndLibrary() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0)}],
+                "sounds":[{"id":2,"uri":"media_1","start":0,"length":1000},
+                          {"id":3,"uri":"media_1","start":1200,"length":1000,"mid":-12}]}""",
+            "red.mp4", "song.m4a",
+        )
+        tap("export")
+        val file = exportTo("tone.mp4")
+        val plain = loudness(file, 200, 900)
+        val cut = loudness(file, 1400, 2100)
+        assertTrue("plain $plain, cut $cut", cut < plain * 0.6 && cut > 0)
+        press("done")
+        press("sound0")
+        val before = vm.library.size
+        press("librarySave")
+        assertEquals(before + 1, vm.library.size)
+        press("library0")
+        assertEquals(3, vm.timeline.sounds.size)
+    }
+
+    @Test fun rule06_hits() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0, """,
+                "hits":[{"kind":"zoomblur","at":500,"length":500},{"kind":"motionblur","at":1100,"length":500},
+                        {"kind":"glitch","at":1700,"length":500},{"kind":"whip","at":2300,"length":500}]""")}]}""",
+            "box.mp4",
+        )
+        tap("export")
+        val movie = Movie(exportTo("hits.mp4"))
+        val grey = { r: Int, g: Int, b: Int -> r in 40..200 && g in 40..200 && b in 40..200 }
+        val split = { r: Int, _: Int, b: Int -> kotlin.math.abs(r - b) > 90 }
+        val plain = count(movie.frame(200), grey)
+        assertTrue("zoom blur", count(movie.frame(510), grey) > plain + 1000)
+        assertTrue("motion blur", count(movie.frame(1110), grey) > plain + 1000)
+        assertTrue("glitch split", count(movie.frame(1710), split) > count(movie.frame(200), split) + 500)
+        assertTrue("whip", count(movie.frame(2310), grey) > plain + 1000)
+        assertTrue("died away", count(movie.frame(2900), grey) < plain + 1000)
+    }
+
+    @Test fun rule07_transitions() {
+        // Every kind leaves some of the old picture half-way and shows it all at the start.
+        val old = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+        TRANSITIONS.map { it.first }.filter { it !in listOf("none", "black", "white") }.forEach { kind ->
+            val half = transitionPicture(Transition(kind, 0.5f, 0), old)
+            val left = count(half) { r, _, _ -> r > 100 }
+            val opacity = Transition(kind, 0.5f, 0).opacity
+            assertTrue("$kind keeps $left at $opacity", left > 500 && (left < 160 * 90 || opacity < 1f))
+        }
+        openOutside(
+            """{"clips":[${clipJson(1, 0)},${clipJson(2, 1, ""","transition":"circle","transitionMs":1000""")}]}""",
+            "red.mp4", "blue.mp4",
+        )
+        tap("export")
+        val movie = Movie(exportTo("circle.mp4"))
+        isColour(movie.at(3450), false, false, true)
+        isColour(movie.at(3450, 0.03f, 0.05f), true, false, false)
+        isColour(movie.at(4300, 0.03f, 0.05f), false, false, true)
+    }
+
+    @Test fun rule08_curve() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0, ""","curvePoints":[[0,1],[0.5,4],[1,1]]""")}]}""",
+            "red.mp4",
+        )
+        val length = vm.timeline.durationMs
+        assertTrue("length $length", length in 1200..2000)
+        tap("export")
+        near(length, Movie(exportTo("curve.mp4")).durationMs, 250)
+        press("done")
+        press("clip0")
+        tap("speed")
+        ui.onNodeWithTag("curvePad").performTouchInput { down(Offset(width * 0.25f, height * 0.9f)); up() }
+        ui.waitForIdle()
+        shot("62-curve-pad")
+        assertEquals(4, vm.timeline.clips.single().curvePoints.size)
+        press("dropPoint0")
+        assertEquals(3, vm.timeline.clips.single().curvePoints.size)
+    }
+
+    @Test fun rule09_cropOverTime() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0, ""","keys":[{"at":500},{"at":2000,"cropLeft":0.4}]""")}]}""",
+            "red.mp4",
+        )
+        tap("export")
+        val movie = Movie(exportTo("keyed-crop.mp4"))
+        isColour(movie.at(200, 0.1f, 0.5f), true, false, false)
+        isColour(movie.at(2500, 0.1f, 0.5f), false, false, false)
+        isColour(movie.at(2500, 0.7f, 0.5f), true, false, false)
+    }
+
+    @Test fun rule10_colour() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0, ""","look":{"curve":[1,0.75,0.5,0.25,0]}""")},
+                ${clipJson(2, 0, ""","look":{"exposure":-1}""")},
+                ${clipJson(3, 0, ""","look":{"shadows":1,"temperature":-1}""")},
+                ${clipJson(4, 0, ""","look":{"highlights":-1,"tint":0.5,"highColor":"#6878B8"}""")}]}""",
+            "halves.mp4",
+        )
+        // The preview goes through the same shader: white on the left shows dark.
+        ui.waitUntil(15_000) { exists("graded") }
+        assertTrue("preview", red(onScreen(0.25f, 0.5f)) < 90)
+        shot("63-inverted")
+        tap("export")
+        val movie = Movie(exportTo("colour.mp4"))
+        isColour(movie.at(500, 0.25f, 0.5f), false, false, false)
+        isColour(movie.at(500, 0.75f, 0.5f), true, true, true)
+        val dim = movie.at(3500, 0.25f, 0.5f)
+        assertTrue("exposure ${red(dim)}", red(dim) in 60..130)
+        val lifted = movie.at(6500, 0.75f, 0.5f)
+        assertTrue("shadows ${red(lifted)}", red(lifted) > 45)
+        val cool = movie.at(6500, 0.25f, 0.5f)
+        assertTrue("temperature", Color.blue(cool) > red(cool) + 40)
+        val tinted = movie.at(9500, 0.25f, 0.5f)
+        assertTrue("wheel and tint", Color.blue(tinted) > Color.green(tinted) + 30 && red(tinted) < 200)
+    }
+
+    @Test fun rule11_texture() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0, ""","look":{"vignette":1}""")},
+                ${clipJson(2, 0, ""","look":{"grain":1}""")},
+                ${clipJson(3, 1, ""","look":{"glow":1}""")},
+                ${clipJson(4, 2)},
+                ${clipJson(5, 2, ""","look":{"sharpen":1}""")}]}""",
+            "red.mp4", "box.mp4", "busy60.mp4",
+        )
+        tap("export")
+        val movie = Movie(exportTo("texture.mp4"))
+        assertTrue(red(movie.at(500, 0.02f, 0.03f)) < 120)
+        assertTrue(red(movie.at(500)) > 170)
+        val grain = movie.frame(3500)
+        val values = (0 until 200).map { red(grain.getPixel(100 + it, grain.height / 2)) }
+        assertTrue("grain ${values.min()}..${values.max()}", values.max() - values.min() > 30)
+        // Just outside the white box.
+        val halo = movie.at(6500, 0.24f, 0.5f)
+        assertTrue("glow ${red(halo)}", red(halo) > 25)
+        fun detail(frame: Bitmap): Long {
+            var sum = 0L
+            for (y in 0 until frame.height step 4) for (x in 0 until frame.width - 1) {
+                sum += kotlin.math.abs(red(frame.getPixel(x, y)) - red(frame.getPixel(x + 1, y)))
+            }
+            return sum
+        }
+        val soft = detail(movie.frame(10_500))
+        val sharp = detail(movie.frame(13_500))
+        assertTrue("sharpen $soft then $sharp", sharp > soft * 11 / 10)
+    }
+
+    @Test fun rule12_adjustment() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0)},${clipJson(2, 1)}],
+                "adjustments":[{"id":3,"start":2000,"length":2000,"look":{"exposure":-1}}],
+                "titles":[{"id":4,"text":"MMMM","start":0,"length":6000,"size":0.2}]}""",
+            "red.mp4", "blue.mp4",
+        )
+        shot("64-adjustment-bar")
+        assertTrue(exists("adjustBar0"))
+        tap("export")
+        val movie = Movie(exportTo("adjust.mp4"))
+        assertTrue(red(movie.at(1000, 0.05f, 0.1f)) > 170)
+        assertTrue("red under it", red(movie.at(2500, 0.05f, 0.1f)) < 140)
+        assertTrue("blue under it", Color.blue(movie.at(3500, 0.05f, 0.1f)) < 140)
+        assertTrue(Color.blue(movie.at(4500, 0.05f, 0.1f)) > 170)
+        assertTrue("text untouched", count(movie.frame(2500), white) > 500)
+    }
+
+    @Test fun rule13_mask() {
+        openOutside(
+            """{"clips":[${clipJson(1, 0, ""","look":{"exposure":-1},
+                "mask":{"points":[[0,0],[0.4,0],[0.4,1],[0,1]],"feather":0,
+                        "keys":[{"at":500},{"at":1500,"dx":0.6}]}""")}]}""",
+            "red.mp4",
+        )
+        tap("export")
+        val movie = Movie(exportTo("mask.mp4"))
+        assertTrue(red(movie.at(200, 0.2f, 0.5f)) < 140)
+        assertTrue(red(movie.at(200, 0.8f, 0.5f)) > 170)
+        assertTrue("moved", red(movie.at(2500, 0.2f, 0.5f)) > 170)
+        assertTrue("moved", red(movie.at(2500, 0.8f, 0.5f)) < 140)
+        press("done")
+        press("clip0")
+        tap("mask")
+        press("maskRemove")
+        ui.onNodeWithTag("maskPad").performTouchInput {
+            down(Offset(width * 0.2f, height * 0.2f))
+            moveTo(Offset(width * 0.8f, height * 0.2f))
+            moveTo(Offset(width * 0.5f, height * 0.8f))
+            up()
+        }
+        ui.waitForIdle()
+        shot("65-drawn-mask")
+        assertEquals(3, vm.timeline.clips.single().mask!!.points.size)
+    }
+
+    @Test fun rule14_presets() {
+        openOutside(
+            """{"presets":{"dim":{"exposure":-1}},"clips":[${clipJson(1, 0, ""","look":"dim"""")},${clipJson(2, 0)}]}""",
+            "red.mp4",
+        )
+        assertEquals(-1f, vm.timeline.clips[0].look.exposure)
+        press("clip0")
+        tap("look")
+        ui.onNodeWithTag("presetName").performTextInput("mine")
+        closeSoftKeyboard()
+        press("presetSave")
+        shot("66-look-panel")
+        press("done")
+        press("clip1")
+        tap("look")
+        assertEquals(0f, vm.timeline.clips[1].look.exposure)
+        press("preset${vm.presets.keys.indexOf("mine")}")
+        assertEquals(-1f, vm.timeline.clips[1].look.exposure)
+    }
+
+    @Test fun rule15_longText() {
+        import()
+        val long = "a long line of words ".repeat(20) + "\nand a second\nand a third\nand a fourth"
+        tap("words")
+        ui.onNodeWithTag("words").performTextInput(long)
+        closeSoftKeyboard()
+        press("setText")
+        assertTrue(vm.timeline.clips.any { it.text == long })
+        press("textFree")
+        ui.onNodeWithTag("titleText").performTextInput(long)
+        closeSoftKeyboard()
+        press("titleAdd")
+        assertEquals(long, vm.timeline.titles.single().text)
+    }
+
+    @Test fun rule17_projectFile() {
+        openOutside(
+            """{"presets":{"p":{"grain":0.2}},"clips":[${clipJson(1, 0, ""","voice":true,"bass":3,"reverb":0.2,
+                "curvePoints":[[0,1],[1,2]],"look":{"glow":0.3,"shadowColor":"#6878B8"},
+                "mask":{"points":[[0,0],[1,0],[1,1]],"invert":true},"keys":[{"at":0,"cropTop":0.1}]""")}],
+                "adjustments":[{"id":2,"start":0,"length":1000,"look":"p","track":2}],
+                "sounds":[{"id":3,"uri":"media_1","start":0,"length":1000,"duck":0.3,"voice":true,"treble":-2,"track":2}],
+                "layers":[{"id":4,"uri":"media_0","video":true,"start":0,"length":1000,"from":500,"track":3}],
+                "titles":[{"id":5,"text":"x","start":0,"length":1000,"track":2}]}""",
+            "red.mp4", "song.m4a",
+        )
+        val opened = vm.timeline
+        assertEquals(0.2f, opened.adjustments.single().look.grain)
+        assertEquals(0.3f, opened.sounds.single().duck)
+        assertEquals(500L, opened.layers.single().fromMs)
+        assertTrue(opened.clips.single().mask!!.invert)
+        assertEquals(opened, Drafts.list(app).first().timeline)
+    }
 }

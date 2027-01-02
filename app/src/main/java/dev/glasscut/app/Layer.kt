@@ -92,6 +92,10 @@ data class Layer(
     val curve: String = LINEAR,
     /** How it mixes with what is under it; see [BLENDS]. */
     val blend: String = "normal",
+    /** Timeline row, from 1; higher rows are drawn over lower ones. 0 takes the first free one. */
+    val track: Int = 0,
+    /** Where in a video it starts playing. */
+    val fromMs: Long = 0,
 ) {
     fun visibleAt(ms: Long) = ms >= startMs && ms < startMs + durationMs
 
