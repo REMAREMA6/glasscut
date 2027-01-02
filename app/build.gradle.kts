@@ -37,6 +37,11 @@ dependencies {
     implementation("androidx.media3:media3-effect:$media3")
     implementation("androidx.media3:media3-common:$media3")
     implementation("dev.chrisbanes.haze:haze:1.2.2")
+    val camera = "1.4.1"
+    implementation("androidx.camera:camera-camera2:$camera")
+    implementation("androidx.camera:camera-lifecycle:$camera")
+    implementation("androidx.camera:camera-video:$camera")
+    implementation("androidx.camera:camera-view:$camera")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation(bom)

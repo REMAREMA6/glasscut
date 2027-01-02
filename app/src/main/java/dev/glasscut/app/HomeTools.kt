@@ -36,7 +36,7 @@ private val VIDEOS = PickVisualMediaRequest(ActivityResultContracts.PickVisualMe
 
 /** The tools on the home page. Only ones that work are shown. */
 @Composable
-fun HomeTools(vm: EditorViewModel, capture: (Uri) -> Unit, photo: (Uri) -> Unit, collage: (List<Uri>) -> Unit) {
+fun HomeTools(vm: EditorViewModel, capture: (Uri) -> Unit, photo: (Uri) -> Unit, collage: (List<Uri>) -> Unit, prompt: () -> Unit) {
     val still = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
         if (it != null) photo(it)
     }
@@ -62,6 +62,7 @@ fun HomeTools(vm: EditorViewModel, capture: (Uri) -> Unit, photo: (Uri) -> Unit,
     }
     Text("Tools", fontSize = 20.sp, fontWeight = FontWeight.Bold)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        HomeTool("teleprompter", "Teleprompter", Icons.Filled.Videocam, prompt)
         HomeTool("beatsClips", "BeatsClips", Icons.Filled.MusicNote) { many.launch(VIDEOS) }
         HomeTool("frameCapture", "Frame Capture", Icons.Filled.PhotoCamera) { one.launch(VIDEOS) }
         HomeTool("overlay", "Overlay", Icons.Filled.Layers) {
