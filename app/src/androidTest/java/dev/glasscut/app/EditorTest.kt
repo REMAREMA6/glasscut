@@ -530,7 +530,7 @@ class EditorTest {
     }
 
     private fun slide(tag: String, value: Float) {
-        if (tag.startsWith("layer") && !exists(tag)) tap("layers")
+        if ((tag.startsWith("layer") || tag.startsWith("key")) && !exists(tag)) tap("layers")
         if (tag.startsWith("crop")) reveal(tag)
         val node = ui.onNodeWithTag(tag)
         bring(tag, node)
