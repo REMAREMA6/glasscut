@@ -177,7 +177,7 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                 val patch = remember(shown, clip) { areaPatch(shown, clip) }
                 Image(
                     patch.asImageBitmap(), null,
-                    Modifier.requiredSize(picture.first, picture.second).testTag("area"),
+                    Modifier.requiredSize(picture.first, picture.second).testTag("areaPatch"),
                     contentScale = ContentScale.FillBounds,
                 )
             }
