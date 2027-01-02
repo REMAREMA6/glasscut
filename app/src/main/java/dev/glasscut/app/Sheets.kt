@@ -175,10 +175,17 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 if (vm.timeline.music != null) Chip("autoBeats", "Auto Beats", false) { vm.findMusicBeats() }
             }
             "layers" -> LayerPanel(vm)
-            "transition" -> Panel {
-                val current = vm.timeline.clips.firstOrNull { it.id == vm.cutId }?.transition
-                TRANSITIONS.forEach { (key, label) ->
-                    Chip("tr-$key", label, current == key) { vm.setTransition(key) }
+            "transition" -> {
+                val cut = vm.timeline.clips.firstOrNull { it.id == vm.cutId }
+                Panel {
+                    TRANSITIONS.forEach { (key, label) ->
+                        Chip("tr-$key", label, cut?.transition == key) { vm.setTransition(key) }
+                    }
+                }
+                if (cut != null && cut.transition != "none") Column(Modifier.padding(horizontal = 12.dp)) {
+                    Adjust("transitionLength", "Length", cut.transitionMs.toFloat(), 100f..2000f) { v ->
+                        vm.setTransitionLength(v.toLong())
+                    }
                 }
             }
         }
@@ -310,6 +317,7 @@ private fun ProjectPanel(vm: EditorViewModel, close: () -> Unit) {
     }
     Panel {
         Chip("package", "Save project file", false) { focus.clearFocus(); vm.packageProject(password, days); close() }
+        Chip("sendBack", "Save changes only", false) { vm.sendBack(); close() }
         Chip("saveTemplate", "Create template", false) { vm.saveTemplate(); close() }
         Chip("mainTrack", "Main track mode", vm.timeline.mainTrack) { vm.toggleMainTrack() }
     }

@@ -25,7 +25,77 @@ object Drafts {
         part.renameTo(file(context, id))
     }
 
-    fun delete(context: Context, id: String) { file(context, id).delete() }
+    fun delete(context: Context, id: String) {
+        file(context, id).delete()
+        original(context, id).delete()
+    }
+
+    /** The project as it was opened, kept to tell what was changed by hand. */
+    private fun original(context: Context, id: String) = File(folder(context), "$id.orig")
+
+    /**
+     * Writes project.json and changes.txt only: files are listed by name and size instead of packed.
+     */
+    fun sendBack(context: Context, id: String?, timeline: Timeline, out: OutputStream) {
+        val now = toJson(timeline)
+        val kept = id?.let { original(context, it) }?.takeIf { it.exists() }
+        val changes = if (kept == null) listOf("This project was made on the phone, so there is nothing to compare with.")
+        else changes(JSONObject(kept.readText()), now)
+        val files = JSONObject()
+        // Only the names of files go out, never where they sit on the phone.
+        fun short(o: Any?): Any? = when (o) {
+            is JSONObject -> JSONObject().also { n -> o.keys().forEach { n.put(it, short(o.get(it))) } }
+            is JSONArray -> JSONArray().also { n -> for (i in 0 until o.length()) n.put(short(o.get(i))) }
+            is String -> if (o.startsWith("file:") || o.startsWith("content:") || o.startsWith("picture:")) {
+                val uri = Uri.parse(o.removePrefix("picture:"))
+                val name = uri.lastPathSegment.orEmpty()
+                val size = runCatching {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")!!.use { it.length }
+                }.getOrDefault(-1L)
+                files.put(name, size)
+                if (o.startsWith("picture:")) "picture:$name" else name
+            } else o
+            else -> o
+        }
+        val portable = (short(now) as JSONObject).put("files", files)
+        ZipOutputStream(out).use { zip ->
+            zip.putNextEntry(ZipEntry("project.json"))
+            zip.write(portable.toString().toByteArray())
+            zip.putNextEntry(ZipEntry("changes.txt"))
+            zip.write((changes.joinToString("\n").ifEmpty { "Nothing was changed." } + "\n").toByteArray())
+        }
+    }
+
+    /** One line for each thing added, removed, reordered or altered. Items are matched by id. */
+    fun changes(before: JSONObject, after: JSONObject): List<String> = buildList {
+        val lists = listOf("clips" to "clip", "titles" to "text", "sounds" to "sound", "layers" to "layer")
+        fun items(o: JSONObject, key: String): Map<Long, JSONObject> {
+            val array = o.optJSONArray(key) ?: return emptyMap()
+            return (0 until array.length()).map { array.getJSONObject(it) }.associateByTo(LinkedHashMap()) { it.getLong("id") }
+        }
+        fun shown(value: Any?) = value.toString().let {
+            if (it.startsWith("file:") || it.startsWith("content:")) it.substringAfterLast('/') else it
+        }
+        fun differ(name: String, a: JSONObject, b: JSONObject, skip: Set<String>) {
+            (a.keys().asSequence() + b.keys().asSequence()).toSortedSet().forEach { key ->
+                if (key in skip) return@forEach
+                val x = shown(a.opt(key))
+                val y = shown(b.opt(key))
+                if (x != y) add("$name: $key $x -> $y")
+            }
+        }
+        for ((key, word) in lists) {
+            val a = items(before, key)
+            val b = items(after, key)
+            a.keys.filter { it !in b }.forEach { add("$word $it: removed") }
+            b.keys.filter { it !in a }.forEach { add("$word $it: added ${b.getValue(it)}") }
+            a.keys.filter { it in b }.forEach { differ("$word $it", a.getValue(it), b.getValue(it), setOf("id")) }
+            val stayed = a.keys.filter { it in b }
+            val order = b.keys.filter { it in a }
+            if (key == "clips" && stayed != order) add("clips reordered: $stayed -> $order")
+        }
+        differ("project", before, after, lists.map { it.first }.toSet() + "nextId")
+    }
 
     private fun templateFolder(context: Context) = File(context.filesDir, "templates").apply { mkdirs() }
 
@@ -125,6 +195,7 @@ object Drafts {
             titles = portable.titles.map { it.copy(font = if (it.font.isEmpty()) "" else local(it.font)) },
         )
         save(context, id, timeline)
+        original(context, id).writeText(toJson(timeline).toString())
         return Draft(id, System.currentTimeMillis(), timeline)
     }
 
@@ -169,7 +240,7 @@ object Drafts {
                 .put("textSize", c.textSize).put("textPlace", c.textPlace)
                 .put("textColor", c.textColor).put("textFadeIn", c.textFadeIn)
                 .put("transition", c.transition).put("effect", c.effect).put("area", c.area)
-                .put("areaX", c.areaX.toDouble()).put("areaY", c.areaY.toDouble()).put("areaSize", c.areaSize.toDouble()).put("lut", c.lut).put("denoise", c.denoise).put("font", c.font)
+                .put("areaX", c.areaX.toDouble()).put("areaY", c.areaY.toDouble()).put("areaSize", c.areaSize.toDouble()).put("lut", c.lut).put("denoise", c.denoise).put("font", c.font).put("transitionMs", c.transitionMs)
                 .put("keys", JSONArray(c.keys.map { k ->
                     JSONObject().put("at", k.atMs).put("zoom", k.zoom.toDouble()).put("x", k.x.toDouble())
                         .put("y", k.y.toDouble()).put("turn", k.turn.toDouble())
@@ -254,6 +325,7 @@ object Drafts {
                 c.num("areaX", 0.5), c.num("areaY", 0.5), c.num("areaSize", 0.4),
                 c.optString("lut"), c.optBoolean("denoise"), c.optString("font"),
                 readKeys(c.optJSONArray("keys")), readHits(c.optJSONArray("hits")),
+                c.optLong("transitionMs", TRANSITION_MS).coerceIn(100, 3000),
             )
         }
         val layers = readLayers(o.optJSONArray("layers"))

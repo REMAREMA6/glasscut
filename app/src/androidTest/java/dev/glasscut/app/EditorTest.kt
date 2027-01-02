@@ -1272,6 +1272,110 @@ class EditorTest {
         shot("39-free-text")
     }
 
+    /** Writes a project file the way tools/make_project.py does and opens it. */
+    private fun openOutside(json: String, vararg assets: String) {
+        val file = File(app.cacheDir, "proof.zip")
+        java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("project.json"))
+            zip.write(json.toByteArray())
+            assets.forEachIndexed { i, name ->
+                zip.putNextEntry(java.util.zip.ZipEntry("media_$i"))
+                instrumentation.context.assets.open(name).use { it.copyTo(zip) }
+            }
+        }
+        answerWith(file)
+        tap("importProject")
+        ui.waitUntil(20_000) { vm.timeline.clips.isNotEmpty() }
+    }
+
+    private fun count(frame: Bitmap, matches: (Int, Int, Int) -> Boolean): Int {
+        var found = 0
+        for (x in 0 until frame.width) for (y in 0 until frame.height) {
+            val p = frame.getPixel(x, y)
+            if (matches(Color.red(p), Color.green(p), Color.blue(p))) found++
+        }
+        return found
+    }
+
+    private val white = { r: Int, g: Int, b: Int -> r > 200 && g > 200 && b > 200 }
+
+    @Test fun zoomTurnAndTimedEffectsReachTheExport() {
+        // A white box a quarter of the frame. It doubles in size, then turns on its side.
+        openOutside(
+            """{"clips":[{"id":1,"uri":"media_0","source":3000,"muted":true,
+                "keys":[{"at":0},{"at":500},{"at":900,"zoom":1.5},{"at":1200,"zoom":1.5},{"at":1600,"turn":90}],
+                "hits":[{"kind":"punch","at":2000,"length":600,"strength":2.0},{"kind":"flash","at":2700,"length":250}]}]}""",
+            "box.mp4",
+        )
+        tap("export")
+        val movie = Movie(exportTo("moves.mp4"))
+        val plain = count(movie.frame(200), white)
+        val zoomed = count(movie.frame(1100), white)
+        assertTrue("zoom: $plain then $zoomed", zoomed > plain * 2)
+        // Turned on its side, the wide box is tall: it reaches higher than before.
+        isColour(movie.at(200, 0.5f, 0.12f), false, false, false)
+        isColour(movie.at(1900, 0.5f, 0.12f), true, true, true)
+        val punched = count(movie.frame(2040), white)
+        val settled = count(movie.frame(2650), white)
+        assertTrue("punch: $punched against $settled", punched > settled * 13 / 10)
+        isColour(movie.at(2710, 0.05f, 0.05f), true, true, true)
+        isColour(movie.at(2990, 0.05f, 0.05f), false, false, false)
+    }
+
+    @Test fun styledTextAndSoundLevelsReachTheExport() {
+        openOutside(
+            """{"clips":[{"id":1,"uri":"media_0","source":3000,"muted":true}],
+                "titles":[{"id":2,"text":"AAAA BBBB","start":0,"length":3000,"size":0.2,"color":"#FF0000,#00FF00",
+                           "outline":0.05,"glow":0.2,"spacing":0.1,"shadow":true,"anim":"fade"}],
+                "sounds":[{"id":3,"uri":"media_1","start":0,"length":2000,"from":0,"fadeIn":1000,
+                           "points":[[0,1.0],[1500,1.0],[1600,0.0]]}]}""",
+            "box.mp4", "song.m4a",
+        )
+        tap("export")
+        val file = exportTo("styled.mp4")
+        val movie = Movie(file)
+        val red = { r: Int, g: Int, b: Int -> r > 150 && g < 100 && b < 100 }
+        val green = { r: Int, g: Int, b: Int -> g > 150 && r < 100 && b < 100 }
+        val shown = movie.frame(1000)
+        assertTrue("first word is not red", count(shown, red) > 100)
+        assertTrue("second word is not green", count(shown, green) > 100)
+        assertTrue("the text did not fade in", count(movie.frame(0), red) < count(shown, red) / 4)
+        val levels = soundLevels(app, Uri.fromFile(file).toString(), 100)
+        fun level(from: Int, to: Int) = (from until minOf(to, levels.size)).map { levels[it].toDouble() }.average()
+        val full = level(11, 14)
+        assertTrue("no fade in: ${level(0, 2)} against $full", level(0, 2) < full * 0.4)
+        assertTrue("volume points ignored: ${level(17, 19)} against $full", level(17, 19) < full * 0.15)
+        shot("40-styled-text")
+    }
+
+    @Test fun aLongerTransitionAndTheSmallFileToSendBack() {
+        openOutside(
+            """{"clips":[{"id":1,"uri":"media_0","source":3000},{"id":2,"uri":"media_1","source":3000,"transition":"dissolve"}]}""",
+            "red.mp4", "blue.mp4",
+        )
+        ui.runOnUiThread { vm.cutId = 2; vm.setTransitionLength(1500) }
+        ui.waitForIdle()
+        tap("export")
+        val movie = Movie(exportTo("long.mp4"))
+        // A second after the cut the old picture still shows through; the usual half second would be over.
+        val mixed = movie.at(4000)
+        assertTrue("no long transition: ${Color.red(mixed)},${Color.blue(mixed)}", Color.red(mixed) > 40 && Color.blue(mixed) > 100)
+        tap("project")
+        tap("sendBack")
+        ui.waitUntil(20_000) { !vm.busy && vm.lastPackage != null }
+        val entries = HashMap<String, String>()
+        java.util.zip.ZipInputStream(app.contentResolver.openInputStream(vm.lastPackage!!)!!).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = zip.readBytes().decodeToString()
+            }
+        }
+        assertEquals(setOf("project.json", "changes.txt"), entries.keys)
+        assertTrue(entries.getValue("changes.txt"), "clip 2: transitionMs 500 -> 1500" in entries.getValue("changes.txt"))
+        assertTrue("phone paths went out", "/data/" !in entries.getValue("project.json"))
+        assertTrue(org.json.JSONObject(entries.getValue("project.json")).getJSONObject("files").getLong("media_0") > 0)
+    }
+
     @Test fun everyScreenIsBlackWhiteAndGrey() {
         ui.runOnUiThread {
             vm.drafts.toList().forEach { vm.deleteDraft(it.id) }

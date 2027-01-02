@@ -419,6 +419,35 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun clearHits() = edit { it.copy(hits = emptyList()) }
 
+    fun setTransitionLength(ms: Long) {
+        cutId?.let { id -> change(timeline.update(id) { it.copy(transitionMs = ms) }) }
+    }
+
+    /** Saves a small file with the edit and what changed since it was opened, without the videos. */
+    fun sendBack() {
+        val id = draftId
+        if (timeline.clips.isEmpty() || busy) return
+        if (Build.VERSION.SDK_INT < 29) {
+            message = "Project files need Android 10 or newer"
+            return
+        }
+        busy = true
+        val app = getApplication<Application>()
+        val current = timeline
+        background({
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, "GlassCut_changes_${System.currentTimeMillis()}.zip")
+                put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+            }
+            val uri = requireNotNull(app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
+            app.contentResolver.openOutputStream(uri).use { Drafts.sendBack(app, id, current, requireNotNull(it)) }
+            uri
+        }) { result ->
+            lastPackage = result.getOrNull()
+            message = if (result.isSuccess) "Changes saved to Downloads" else "Could not save the changes"
+        }
+    }
+
     fun removeSound() {
         soundId?.let { change(timeline.removeSound(it)) }
         soundId = null

@@ -52,6 +52,8 @@ data class Clip(
     /** Keyframed position, zoom and turn, and timed effects; times count from the clip's start. */
     val keys: List<ClipKey> = emptyList(),
     val hits: List<Hit> = emptyList(),
+    /** How long [transition] lasts. */
+    val transitionMs: Long = TRANSITION_MS,
 ) {
     /** Stretches of the source that each play at one speed. */
     fun segments(): List<Segment> {
@@ -220,16 +222,18 @@ data class Timeline(
         val clip = clips[index]
         val kind = clip.transition
         if (index > 0 && kind != "none") {
-            val length = if (kind in DIPS) TRANSITION_MS / 2 else TRANSITION_MS
+            val length = if (kind in DIPS) clip.transitionMs / 2 else clip.transitionMs
             if (localMs < length) {
                 return Transition(kind, (localMs.toFloat() / length).coerceIn(0f, 1f), index - 1)
             }
         }
         // A dip starts before the cut: the outgoing clip goes to the colour first.
-        val next = clips.getOrNull(index + 1)?.transition
+        val after = clips.getOrNull(index + 1)
+        val next = after?.transition
         val left = clip.durationMs - localMs
-        if (next != null && next in DIPS && left < TRANSITION_MS / 2) {
-            return Transition(next, (left.toFloat() / (TRANSITION_MS / 2)).coerceIn(0f, 1f), index)
+        val half = (after?.transitionMs ?: TRANSITION_MS) / 2
+        if (next != null && next in DIPS && left < half) {
+            return Transition(next, (left.toFloat() / half).coerceIn(0f, 1f), index)
         }
         return null
     }
