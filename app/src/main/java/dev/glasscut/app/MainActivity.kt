@@ -89,17 +89,29 @@ fun App(vm: EditorViewModel) {
         CompositionLocalProvider(LocalHaze provides haze, LocalContentColor provides Color.White) {
             Box(Modifier.fillMaxSize().systemBarsPadding().padding(12.dp)) {
                 var capture by remember { mutableStateOf<Uri?>(null) }
+                var photo by remember { mutableStateOf<Uri?>(null) }
+                var pieces by remember { mutableStateOf(emptyList<Uri>()) }
                 val video = capture
+                val picture = photo
                 if (video != null) FrameCapture(vm, video) { capture = null; vm.clearMessage() }
-                else if (vm.timeline.clips.isEmpty() && vm.history.past.isEmpty()) Home(vm, pick) { capture = it }
-                else Editor(vm, pick)
+                else if (picture != null) PhotoEditor(vm, picture) { photo = null; vm.clearMessage() }
+                else if (pieces.isNotEmpty()) Collage(vm, pieces) { pieces = emptyList(); vm.clearMessage() }
+                else if (vm.timeline.clips.isEmpty() && vm.history.past.isEmpty()) {
+                    Home(vm, pick, { capture = it }, { photo = it }, { pieces = it })
+                } else Editor(vm, pick)
             }
         }
     }
 }
 
 @Composable
-private fun Home(vm: EditorViewModel, pick: () -> Unit, capture: (Uri) -> Unit) {
+private fun Home(
+    vm: EditorViewModel,
+    pick: () -> Unit,
+    capture: (Uri) -> Unit,
+    photo: (Uri) -> Unit,
+    collage: (List<Uri>) -> Unit,
+) {
     val opener = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
         if (it != null) vm.importProject(it)
     }
@@ -114,7 +126,8 @@ private fun Home(vm: EditorViewModel, pick: () -> Unit, capture: (Uri) -> Unit) 
             Spacer(Modifier.height(12.dp))
             Text("New Video", fontSize = 18.sp)
         }
-        HomeTools(vm, capture)
+        HomeTools(vm, capture, photo, collage)
+        Templates(vm)
         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("busy"))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Projects", Modifier.weight(1f), fontSize = 28.sp, fontWeight = FontWeight.Bold)

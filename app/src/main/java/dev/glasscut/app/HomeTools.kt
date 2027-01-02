@@ -36,7 +36,14 @@ private val VIDEOS = PickVisualMediaRequest(ActivityResultContracts.PickVisualMe
 
 /** The tools on the home page. Only ones that work are shown. */
 @Composable
-fun HomeTools(vm: EditorViewModel, capture: (Uri) -> Unit) {
+fun HomeTools(vm: EditorViewModel, capture: (Uri) -> Unit, photo: (Uri) -> Unit, collage: (List<Uri>) -> Unit) {
+    val still = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        if (it != null) photo(it)
+    }
+    val stills = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) {
+        if (it.size >= 2) collage(it)
+    }
+    val photos = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
     var videos by remember { mutableStateOf(emptyList<Uri>()) }
     val song = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
         if (it != null) vm.beatsClips(videos, it)
@@ -59,6 +66,34 @@ fun HomeTools(vm: EditorViewModel, capture: (Uri) -> Unit) {
         HomeTool("frameCapture", "Frame Capture", Icons.Filled.PhotoCamera) { one.launch(VIDEOS) }
         HomeTool("overlay", "Overlay", Icons.Filled.Layers) {
             layered.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        }
+        HomeTool("editPhoto", "Edit Photo", Icons.Filled.Image) { still.launch(photos) }
+        HomeTool("collage", "Collage", Icons.Filled.GridView) { stills.launch(photos) }
+    }
+}
+
+/** Saved templates: pick one, then the videos to put in it. */
+@Composable
+fun Templates(vm: EditorViewModel) {
+    var chosen by remember { mutableStateOf<Timeline?>(null) }
+    val videos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { picked ->
+        chosen?.let { if (picked.isNotEmpty()) vm.useTemplate(it, picked) }
+    }
+    if (vm.templates.isEmpty()) return
+    Text("My templates", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    vm.templates.forEachIndexed { i, template ->
+        Row(
+            Modifier.fillMaxWidth().glass(12).clickable { chosen = template.timeline; videos.launch(VIDEOS) }
+                .padding(start = 12.dp).testTag("template$i"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "${template.timeline.clips.size} clips, ${"%.1f".format(template.timeline.durationMs / 1000f)}s",
+                Modifier.weight(1f),
+            )
+            IconButton({ vm.deleteTemplate(template.id) }, Modifier.testTag("deleteTemplate$i")) {
+                Icon(Icons.Filled.Delete, "Delete template")
+            }
         }
     }
 }

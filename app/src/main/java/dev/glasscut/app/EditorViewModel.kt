@@ -247,6 +247,44 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     var lastCover: Uri? = null; private set
 
+    var templates by mutableStateOf(Drafts.templates(app)); private set
+
+    fun saveTemplate() {
+        if (timeline.clips.isEmpty()) return
+        Drafts.saveTemplate(getApplication(), timeline)
+        templates = Drafts.templates(getApplication())
+        message = "Template saved. It is on the home page."
+    }
+
+    fun deleteTemplate(id: String) {
+        Drafts.deleteTemplate(getApplication(), id)
+        templates = Drafts.templates(getApplication())
+    }
+
+    /** Starts a new project shaped like [template], filled with [videos]. */
+    fun useTemplate(template: Timeline, videos: List<Uri>) {
+        videos.forEach(::keepAccess)
+        val sources = videos.map { it.toString() to durationOf(it) }.filter { it.second > 0 }
+        if (sources.isEmpty()) {
+            message = "Could not read those videos"
+            return
+        }
+        val id = "project_${System.currentTimeMillis()}"
+        val built = fillTemplate(template, sources)
+        Drafts.save(getApplication(), id, built)
+        openDraft(Draft(id, System.currentTimeMillis(), built))
+    }
+
+    fun savePhoto(make: () -> Bitmap) {
+        if (busy) return
+        busy = true
+        val app = getApplication<Application>()
+        background({ savePicture(app, make()) }) { result ->
+            lastCover = result.getOrNull()
+            message = if (result.isSuccess) "Photo saved to Pictures/GlassCut" else "Could not save the photo"
+        }
+    }
+
     /** Home page Overlay: the first file is the video, the rest go on top of it. */
     fun overlay(uris: List<Uri>) {
         if (uris.isEmpty() || busy) return

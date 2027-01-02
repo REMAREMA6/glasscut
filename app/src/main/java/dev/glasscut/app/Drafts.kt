@@ -27,6 +27,25 @@ object Drafts {
 
     fun delete(context: Context, id: String) { file(context, id).delete() }
 
+    private fun templateFolder(context: Context) = File(context.filesDir, "templates").apply { mkdirs() }
+
+    fun saveTemplate(context: Context, timeline: Timeline) {
+        File(templateFolder(context), "template_${System.currentTimeMillis()}.json")
+            .writeText(toJson(timeline).toString())
+    }
+
+    /** Newest first. */
+    fun templates(context: Context): List<Draft> =
+        templateFolder(context).listFiles { f -> f.extension == "json" }.orEmpty()
+            .sortedByDescending { it.lastModified() }
+            .mapNotNull { f ->
+                runCatching {
+                    Draft(f.nameWithoutExtension, f.lastModified(), fromJson(JSONObject(f.readText())))
+                }.getOrNull()
+            }
+
+    fun deleteTemplate(context: Context, id: String) { File(templateFolder(context), "$id.json").delete() }
+
     /** Newest first. A damaged file is left out rather than crashing the home screen. */
     fun list(context: Context): List<Draft> =
         folder(context).listFiles { f -> f.extension == "json" }.orEmpty()
