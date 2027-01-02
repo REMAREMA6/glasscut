@@ -1893,12 +1893,12 @@ class EditorTest {
         assertEquals("the end snaps to the beat, block ${area("sound0")}", 1000L, vm.timeline.sounds.single().startMs)
         press("sound0"); press("done")
         shot("61-chosen-sound")
-        ui.onNodeWithTag("sound0-right").performTouchInput {
+        ui.onNodeWithTag("sound0-right", useUnmergedTree = true).performTouchInput {
             down(center); moveBy(Offset(500 * perMs, 0f)); up()
         }
         ui.waitForIdle()
         near(1500, vm.timeline.sounds.single().durationMs)
-        ui.onNodeWithTag("sound0-left").performTouchInput {
+        ui.onNodeWithTag("sound0-left", useUnmergedTree = true).performTouchInput {
             down(center); moveBy(Offset(400 * perMs, 0f)); up()
         }
         ui.waitForIdle()

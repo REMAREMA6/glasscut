@@ -4,7 +4,11 @@ import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,7 +81,7 @@ fun Block(
     val length by rememberUpdatedState(durationMs)
     // The distance a finger travels before a drag counts is part of the drag.
     val slop = LocalViewConfiguration.current.touchSlop
-    fun step(so: Float, amount: Float) = amount + if (so == 0f) slop * kotlin.math.sign(amount) else 0f
+    val selected by rememberUpdatedState(chosen)
     val width = (dpPerMs * durationMs).dp.coerceAtLeast(if (chosen) 48.dp else 24.dp)
     Box(
         Modifier
@@ -87,11 +91,40 @@ fun Block(
             .width(width).height(height)
             .clip(RoundedCornerShape(4.dp))
             .background(if (chosen) Color(0xFFDDDDDD) else Color(0xFF8A8A8A))
+            // One detector for moving and trimming: separate handle buttons would grow to a finger's
+            // width and take drags from the middle of a short item.
             .pointerInput(id) {
-                detectHorizontalDragGestures(
-                    onDragEnd = { move(start + (moved / scale).toLong()); moved = 0f },
-                    onDragCancel = { moved = 0f },
-                ) { change, amount -> change.consume(); moved += step(moved, amount) }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val edge = minOf(16.dp.toPx(), size.width / 4f)
+                    val part = when {
+                        !selected -> 0
+                        down.position.x < edge -> -1
+                        down.position.x > size.width - edge -> 1
+                        else -> 0
+                    }
+                    var total = 0f
+                    val first = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                        change.consume()
+                        total = over + slop * kotlin.math.sign(over)
+                    } ?: return@awaitEachGesture
+                    fun show() = when (part) { -1 -> head = total; 1 -> tail = total; else -> moved = total }
+                    show()
+                    val done = horizontalDrag(first.id) {
+                        total += it.positionChange().x
+                        it.consume()
+                        show()
+                    }
+                    if (done) when (part) {
+                        -1 -> {
+                            val by = (total / scale).toLong().coerceAtMost(length - Timeline.MIN_MS)
+                            trim(start + by, length - by)
+                        }
+                        1 -> trim(start, length + (total / scale).toLong())
+                        else -> move(start + (total / scale).toLong())
+                    }
+                    moved = 0f; head = 0f; tail = 0f
+                }
             }
             .clickable(onClick = onClick)
             .testTag(tag),
@@ -104,19 +137,7 @@ fun Block(
                 Modifier
                     .align(if (left) Alignment.CenterStart else Alignment.CenterEnd)
                     .width(12.dp).fillMaxHeight().background(Color.White)
-                    .testTag("$tag-${if (left) "left" else "right"}")
-                    .pointerInput(id, left) {
-                        detectHorizontalDragGestures(
-                            onDragEnd = {
-                                if (left) {
-                                    val by = (head / scale).toLong().coerceAtMost(length - Timeline.MIN_MS)
-                                    trim(start + by, length - by)
-                                } else trim(start, length + (tail / scale).toLong())
-                                head = 0f; tail = 0f
-                            },
-                            onDragCancel = { head = 0f; tail = 0f },
-                        ) { change, amount -> change.consume(); if (left) head += step(head, amount) else tail += step(tail, amount) }
-                    },
+                    .testTag("$tag-${if (left) "left" else "right"}"),
             )
         }
     }
