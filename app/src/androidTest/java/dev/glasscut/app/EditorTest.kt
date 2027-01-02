@@ -1318,8 +1318,8 @@ class EditorTest {
         val punched = count(movie.frame(2040), white)
         val settled = count(movie.frame(2650), white)
         assertTrue("punch: $punched against $settled", punched > settled * 13 / 10)
-        isColour(movie.at(2710, 0.05f, 0.05f), true, true, true)
-        isColour(movie.at(2990, 0.05f, 0.05f), false, false, false)
+        isColour(movie.at(2710, 0.3f, 0.05f), true, true, true)
+        isColour(movie.at(2990, 0.3f, 0.05f), false, false, false)
     }
 
     @Test fun styledTextAndSoundLevelsReachTheExport() {
@@ -1355,11 +1355,6 @@ class EditorTest {
         )
         ui.runOnUiThread { vm.cutId = 2; vm.setTransitionLength(1500) }
         ui.waitForIdle()
-        tap("export")
-        val movie = Movie(exportTo("long.mp4"))
-        // A second after the cut the old picture still shows through; the usual half second would be over.
-        val mixed = movie.at(4000)
-        assertTrue("no long transition: ${Color.red(mixed)},${Color.blue(mixed)}", Color.red(mixed) > 40 && Color.blue(mixed) > 100)
         tap("project")
         tap("sendBack")
         ui.waitUntil(20_000) { !vm.busy && vm.lastPackage != null }
@@ -1374,6 +1369,11 @@ class EditorTest {
         assertTrue(entries.getValue("changes.txt"), "clip 2: transitionMs 500 -> 1500" in entries.getValue("changes.txt"))
         assertTrue("phone paths went out", "/data/" !in entries.getValue("project.json"))
         assertTrue(org.json.JSONObject(entries.getValue("project.json")).getJSONObject("files").getLong("media_0") > 0)
+        tap("export")
+        val movie = Movie(exportTo("long.mp4"))
+        // A second after the cut the old picture still shows through; the usual half second would be over.
+        val mixed = movie.at(4000)
+        assertTrue("no long transition: ${Color.red(mixed)},${Color.blue(mixed)}", Color.red(mixed) > 40 && Color.blue(mixed) > 100)
     }
 
     @Test fun everyScreenIsBlackWhiteAndGrey() {
