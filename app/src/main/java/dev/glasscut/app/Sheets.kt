@@ -92,7 +92,7 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
     val clip = vm.selected
     Column(
         modifier.fillMaxWidth()
-            .background(Color(0xF2161616), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+            .glass(20)
             // Swallows taps so nothing behind the sheet is pressed, without turning the sheet into one button.
             .pointerInput(Unit) { detectTapGestures {} }
             .padding(bottom = 8.dp),

@@ -138,7 +138,7 @@ object Drafts {
                 .put("id", l.id).put("uri", l.uri).put("video", l.isVideo).put("start", l.startMs)
                 .put("length", l.durationMs).put("x", l.x.toDouble()).put("y", l.y.toDouble())
                 .put("scale", l.scale.toDouble()).put("opacity", l.opacity.toDouble())
-                .put("mask", l.mask).put("chroma", l.chroma).put("turn", l.turn.toDouble()).put("curve", l.curve)
+                .put("mask", l.mask).put("chroma", l.chroma).put("turn", l.turn.toDouble()).put("curve", l.curve).put("blend", l.blend)
                 .put("keys", JSONArray(l.keys.map { k ->
                     JSONObject().put("at", k.atMs).put("x", k.x.toDouble()).put("y", k.y.toDouble())
                         .put("scale", k.scale.toDouble()).put("turn", k.turn.toDouble()).put("opacity", k.opacity.toDouble())
@@ -178,7 +178,7 @@ object Drafts {
                     k.optDouble("turn", 0.0).toFloat(), k.optDouble("opacity", 1.0).toFloat(),
                 )
             },
-            l.optDouble("turn", 0.0).toFloat(), l.optString("curve", LINEAR),
+            l.optDouble("turn", 0.0).toFloat(), l.optString("curve", LINEAR), l.optString("blend", "normal"),
         )
     }
 

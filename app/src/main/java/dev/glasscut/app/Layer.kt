@@ -19,6 +19,38 @@ data class Key(
     val opacity: Float = 1f,
 )
 
+val BLENDS = listOf(
+    "normal" to "Normal", "multiply" to "Multiply", "screen" to "Screen", "overlay" to "Overlay",
+    "add" to "Add", "darken" to "Darken", "lighten" to "Lighten", "difference" to "Difference",
+)
+
+/** One channel, 0 to 1, of [top] mixed onto [base]. The export shader does the same sums. */
+fun mixChannel(mode: String, base: Float, top: Float): Float = when (mode) {
+    "multiply" -> base * top
+    "screen" -> 1f - (1f - base) * (1f - top)
+    "overlay" -> if (base < 0.5f) 2f * base * top else 1f - 2f * (1f - base) * (1f - top)
+    "add" -> minOf(1f, base + top)
+    "darken" -> minOf(base, top)
+    "lighten" -> maxOf(base, top)
+    "difference" -> kotlin.math.abs(base - top)
+    else -> top
+}
+
+/** Mixes [top] onto [base] where [top] has anything; the rest of the result is see-through. */
+fun blendPixels(mode: String, base: IntArray, top: IntArray): IntArray = IntArray(base.size) { i ->
+    val t = top[i]
+    val alpha = (t ushr 24) / 255f
+    if (alpha == 0f) 0 else {
+        var out = 0xFF shl 24
+        for (shift in intArrayOf(16, 8, 0)) {
+            val b = (base[i] shr shift and 0xFF) / 255f
+            val mixed = mixChannel(mode, b, (t shr shift and 0xFF) / 255f)
+            out = out or (((b + (mixed - b) * alpha) * 255f + 0.5f).toInt() shl shift)
+        }
+        out
+    }
+}
+
 const val LINEAR = "0:0:1:1"
 
 /** Speed curves between keyframes, as the two handles of a Bezier curve "x1:y1:x2:y2". */
@@ -58,6 +90,8 @@ data class Layer(
     val keys: List<Key> = emptyList(),
     val turn: Float = 0f,
     val curve: String = LINEAR,
+    /** How it mixes with what is under it; see [BLENDS]. */
+    val blend: String = "normal",
 ) {
     fun visibleAt(ms: Long) = ms >= startMs && ms < startMs + durationMs
 

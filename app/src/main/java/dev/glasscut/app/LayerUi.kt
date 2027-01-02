@@ -77,6 +77,10 @@ fun LayerPreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
     val context = LocalContext.current
     timeline.layers.filter { it.visibleAt(playheadMs) }.forEach { layer ->
         key(layer.id) {
+            if (layer.blend != "normal") {
+                BlendPreview(timeline, layer, playheadMs, width, height)
+                return@key
+            }
             val pictures = remember(layer.uri, layer.mask, layer.chroma, layer.durationMs) {
                 LayerPictures(context, layer)
             }
@@ -98,6 +102,36 @@ fun LayerPreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
                 )
             }
         }
+    }
+}
+
+/**
+ * The player cannot mix layers, so a blended layer is worked out on a still of the clip under it
+ * and laid over the video.
+ */
+@Composable
+private fun BlendPreview(timeline: Timeline, layer: Layer, playheadMs: Long, width: Dp, height: Dp) {
+    val context = LocalContext.current
+    val index = timeline.indexAt(playheadMs)
+    val clip = timeline.clips.getOrNull(index) ?: return
+    val moment = clip.sourceAt(playheadMs - timeline.startOf(index)) / 200 * 200
+    val pictures = remember(layer.uri, layer.mask, layer.chroma, layer.durationMs) { LayerPictures(context, layer) }
+    val w = 360
+    val h = (w * (height / width)).toInt().coerceAtLeast(2)
+    val mixed by produceState<android.graphics.Bitmap?>(null, clip, moment, layer, playheadMs / 100, w, h) {
+        value = withContext(Dispatchers.IO) {
+            val base = frameAt(context, clip, moment, w, h, timeline.background)
+            val top = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            drawLayer(top, layer, pictures, playheadMs)
+            val under = IntArray(w * h).also { base.getPixels(it, 0, w, 0, 0, w, h) }
+            val over = IntArray(w * h).also { top.getPixels(it, 0, w, 0, 0, w, h) }
+            android.graphics.Bitmap.createBitmap(
+                blendPixels(layer.blend, under, over), w, h, android.graphics.Bitmap.Config.ARGB_8888,
+            )
+        }
+    }
+    mixed?.let {
+        Image(it.asImageBitmap(), null, Modifier.requiredSize(width, height), contentScale = ContentScale.FillBounds)
     }
 }
 
@@ -205,6 +239,11 @@ fun LayerPanel(vm: EditorViewModel) {
                     val next = handles.toMutableList().also { it[i] = v }
                     vm.editLayer { it.copy(curve = next.joinToString(":")) }
                 }
+            }
+        }
+        Choices {
+            BLENDS.forEach { (key, label) ->
+                Choice("blend-$key", label, layer.blend == key) { vm.editLayer { it.copy(blend = key) } }
             }
         }
         Choices {
