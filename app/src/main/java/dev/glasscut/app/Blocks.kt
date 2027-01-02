@@ -109,7 +109,7 @@ fun Block(
                         detectHorizontalDragGestures(
                             onDragEnd = {
                                 if (left) {
-                                    val by = (head / scale).toLong().coerceAtMost(length - MIN_MS)
+                                    val by = (head / scale).toLong().coerceAtMost(length - Timeline.MIN_MS)
                                     trim(start + by, length - by)
                                 } else trim(start, length + (tail / scale).toLong())
                                 head = 0f; tail = 0f

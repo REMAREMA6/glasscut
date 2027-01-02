@@ -199,7 +199,8 @@ fun CurvePad(vm: EditorViewModel) {
                     val high = list.getOrNull(index + 1)?.first?.minus(0.02f) ?: 1f
                     val place = if (index == 0) 0f else if (index == list.lastIndex) 1f
                     else (change.position.x / size.width).coerceIn(low, high.coerceAtLeast(low))
-                    list = list.toMutableList().apply { set(index, place to speedAt(1f - change.position.y / size.height)) }
+                    val speed = speedAt(1f - change.position.y / size.height)
+                    list = list.toMutableList().apply { set(index, place to speed) }
                     held = list
                 }
                 held = null
