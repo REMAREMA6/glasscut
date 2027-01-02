@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -35,7 +36,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false); private set
 
     /** Adds videos straight away; photos are first turned into 3 second clips. */
-    fun import(uris: List<Uri>) {
+    fun import(uris: List<Uri>, done: () -> Unit = {}) {
         val app = getApplication<Application>()
         uris.forEach { keepAccess(it) }
         val queue = ArrayDeque(uris)
@@ -46,6 +47,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             if (uri == null) {
                 busy = false
                 message = if (failed > 0) "Could not read $failed file(s)" else null
+                done()
                 return
             }
             fun add(video: Uri) {
@@ -220,6 +222,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     /** Back to the project list; the draft is already on disk. */
     fun close() {
         if (busy || exporting) return
+        stopRecording()
         draftId = null
         history = History()
         selectedId = null
@@ -243,6 +246,85 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     var lastCover: Uri? = null; private set
+
+    /** Home page Overlay: the first file is the video, the rest go on top of it. */
+    fun overlay(uris: List<Uri>) {
+        if (uris.isEmpty() || busy) return
+        import(uris.take(1)) {
+            playheadMs = 0
+            uris.drop(1).forEach(::addLayerFile)
+        }
+    }
+
+    var soundId by mutableStateOf<Long?>(null)
+
+    private fun newSound(uri: String, name: String, startMs: Long, lengthMs: Long) {
+        if (timeline.clips.isEmpty()) return
+        val id = timeline.nextId
+        change(timeline.addSound(uri, name, startMs.coerceIn(0, timeline.durationMs), lengthMs))
+        soundId = id
+    }
+
+    fun addEffect(key: String) {
+        val name = EFFECTS.first { it.first == key }.second
+        newSound(Uri.fromFile(effectFile(getApplication(), key)).toString(), name, playheadMs, effectMs(key))
+    }
+
+    fun removeSound() {
+        soundId?.let { change(timeline.removeSound(it)) }
+        soundId = null
+    }
+
+    var recording by mutableStateOf(false); private set
+    private var recorder: MediaRecorder? = null
+    private var voiceFile: File? = null
+    private var voiceStart = 0L
+
+    /** Records the microphone; the result starts where the playhead is now. */
+    fun startRecording() {
+        if (recording || timeline.clips.isEmpty()) return
+        val app = getApplication<Application>()
+        val file = File(app.filesDir, "voice_${System.nanoTime()}.m4a")
+        val next = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(app) else @Suppress("DEPRECATION") MediaRecorder()
+        val started = runCatching {
+            next.setAudioSource(MediaRecorder.AudioSource.MIC)
+            next.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            next.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            next.setAudioSamplingRate(44_100)
+            next.setAudioEncodingBitRate(128_000)
+            next.setOutputFile(file.absolutePath)
+            next.prepare()
+            next.start()
+        }
+        if (started.isFailure) {
+            next.release()
+            message = "Could not use the microphone"
+            return
+        }
+        recorder = next
+        voiceFile = file
+        voiceStart = playheadMs
+        recording = true
+    }
+
+    fun stopRecording() {
+        val current = recorder ?: return
+        val file = voiceFile ?: return
+        val stopped = runCatching { current.stop() }
+        current.release()
+        recorder = null
+        recording = false
+        val length = if (stopped.isSuccess) durationOf(Uri.fromFile(file)) else 0
+        if (length > 0) newSound(Uri.fromFile(file).toString(), "Voice", voiceStart, length)
+        else message = "Nothing was recorded"
+    }
+
+    fun microphoneRefused() { message = "GlassCut needs the microphone to record" }
+
+    override fun onCleared() {
+        recorder?.release()
+        recorder = null
+    }
 
     /** The clip whose incoming cut is being given a transition. */
     var cutId by mutableStateOf<Long?>(null)

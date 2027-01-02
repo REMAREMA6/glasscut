@@ -13,6 +13,8 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
@@ -37,6 +39,7 @@ import androidx.media3.transformer.VideoEncoderSettings
 import com.google.common.collect.ImmutableList
 import java.io.File
 import java.nio.ByteOrder
+import kotlin.concurrent.thread
 
 fun Clip.toMediaItem(): MediaItem = MediaItem.Builder()
     .setUri(Uri.parse(uri))
@@ -73,6 +76,23 @@ fun export(
     context: Context,
     timeline: Timeline,
     keep: (Context, File) -> Uri = ::saveToGallery,
+    onDone: (Result<Uri>) -> Unit,
+) {
+    val heard = timeline.sounds.filter { it.startMs < timeline.durationMs }
+    if (heard.isEmpty()) return render(context, timeline, emptyList(), keep, onDone)
+    thread {
+        val placed = runCatching { heard.mapNotNull { placedSound(context, it, timeline.durationMs) } }
+        Handler(Looper.getMainLooper()).post {
+            placed.fold({ render(context, timeline, it, keep, onDone) }, { onDone(Result.failure(it)) })
+        }
+    }
+}
+
+private fun render(
+    context: Context,
+    timeline: Timeline,
+    sounds: List<Uri>,
+    keep: (Context, File) -> Uri,
     onDone: (Result<Uri>) -> Unit,
 ) {
     val first = timeline.clips.first()
@@ -127,6 +147,9 @@ fun export(
     timeline.music?.let {
         val song = EditedMediaItem.Builder(MediaItem.fromUri(it)).setRemoveVideo(true).build()
         sequences += EditedMediaItemSequence(listOf(song), true)
+    }
+    sounds.forEach {
+        sequences += EditedMediaItemSequence(listOf(EditedMediaItem.Builder(MediaItem.fromUri(it)).build()))
     }
     val composition = Composition.Builder(sequences)
         .experimentalSetForceAudioTrack(true)
@@ -318,7 +341,7 @@ fun saveCover(context: Context, timeline: Timeline, positionMs: Long, onDone: (R
         fade = false, soundFade = false, zoom = false, textFadeIn = false, transition = "none",
     )
     export(context, timeline.copy(
-        clips = listOf(still), music = null, fps = 0,
+        clips = listOf(still), music = null, sounds = emptyList(), fps = 0,
         // Layers keep the moment they had, moved so the still starts at zero.
         layers = timeline.layers.map { it.copy(startMs = it.startMs - positionMs) },
     ), ::saveFrame, onDone)

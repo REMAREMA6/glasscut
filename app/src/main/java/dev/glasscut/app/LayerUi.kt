@@ -30,6 +30,45 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private val STICKERS = listOf(
+    "star" to "\u2B50",
+    "heart" to "\u2764\uFE0F",
+    "fire" to "\uD83D\uDD25",
+    "laugh" to "\uD83D\uDE02",
+    "cool" to "\uD83D\uDE0E",
+    "love" to "\uD83D\uDE0D",
+    "cry" to "\uD83D\uDE2D",
+    "shock" to "\uD83D\uDE31",
+    "think" to "\uD83E\uDD14",
+    "wink" to "\uD83D\uDE09",
+    "angry" to "\uD83D\uDE21",
+    "party" to "\uD83E\uDD73",
+    "skull" to "\uD83D\uDC80",
+    "eyes" to "\uD83D\uDC40",
+    "thumb" to "\uD83D\uDC4D",
+    "clap" to "\uD83D\uDC4F",
+    "pray" to "\uD83D\uDE4F",
+    "muscle" to "\uD83D\uDCAA",
+    "point" to "\uD83D\uDC49",
+    "ok" to "\uD83D\uDC4C",
+    "rocket" to "\uD83D\uDE80",
+    "money" to "\uD83D\uDCB0",
+    "crown" to "\uD83D\uDC51",
+    "trophy" to "\uD83C\uDFC6",
+    "ball" to "\u26BD",
+    "music" to "\uD83C\uDFB5",
+    "camera" to "\uD83D\uDCF7",
+    "bell" to "\uD83D\uDD14",
+    "check" to "\u2705",
+    "cross" to "\u274C",
+    "warn" to "\u26A0\uFE0F",
+    "question" to "\u2753",
+    "hundred" to "\uD83D\uDCAF",
+    "boom" to "\uD83D\uDCA5",
+    "spark" to "\u2728",
+    "sun" to "\u2600\uFE0F",
+)
+
 /** The layers showing at [playheadMs], placed on a canvas of the given size as they will export. */
 @Composable
 fun LayerPreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
@@ -134,8 +173,7 @@ fun LayerPanel(vm: EditorViewModel) {
             Choice("addLayer", "Add photo or video") {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
             }
-            listOf("star" to "\u2B50", "heart" to "\u2764\uFE0F", "fire" to "\uD83D\uDD25", "laugh" to "\uD83D\uDE02")
-                .forEach { (name, emoji) -> Choice("sticker-$name", emoji) { vm.addSticker(emoji) } }
+            STICKERS.forEach { (name, emoji) -> Choice("sticker-$name", emoji) { vm.addSticker(emoji) } }
         }
         val layer = vm.layer ?: return@Column
         val now = vm.playheadMs

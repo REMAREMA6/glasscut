@@ -62,6 +62,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
@@ -217,6 +218,25 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
                 player.volume = if (it.muted) 0f else it.volume.coerceAtMost(1f) * (1f - quiet)
             }
             delay(33)
+        }
+    }
+    // Effects and recordings play in step with the video.
+    LaunchedEffect(playing, timeline.sounds) {
+        if (!playing) return@LaunchedEffect
+        val from = vm.playheadMs
+        timeline.sounds.filter { from < it.startMs + it.durationMs }.forEach { sound ->
+            launch {
+                val one = ExoPlayer.Builder(context).build()
+                try {
+                    one.setMediaItem(MediaItem.fromUri(sound.uri))
+                    one.prepare()
+                    if (from > sound.startMs) one.seekTo(from - sound.startMs) else delay(sound.startMs - from)
+                    one.play()
+                    delay(sound.durationMs)
+                } finally {
+                    one.release()
+                }
+            }
         }
     }
     val seek = { ms: Long ->

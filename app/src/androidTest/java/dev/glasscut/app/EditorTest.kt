@@ -121,7 +121,8 @@ class EditorTest {
         tag.startsWith("tr-") -> "cut1"
         tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
         tag == "package" -> "project"
-        tag in listOf("addMusic", "removeMusic", "beat", "autoBeats") -> "music"
+        tag in listOf("addMusic", "removeMusic", "beat", "autoBeats", "record", "removeSound") ||
+            tag.startsWith("sfx-") -> "music"
         tag == "addLayer" || tag == "removeLayer" -> "layers"
         tag.startsWith("sticker-") || tag.startsWith("mask-") || tag.startsWith("chroma-") -> "layers"
         tag in listOf("keyframe", "startHere", "endHere") -> "layers"
@@ -174,7 +175,7 @@ class EditorTest {
         val node = ui.onNodeWithTag(tag)
         bring(tag, node)
         // Things on the timeline may have slid off the screen; press them where they are.
-        if (tag.startsWith("clip") || tag.startsWith("cut") || tag.startsWith("layer") && tag != "layerX" ||
+        if (tag.startsWith("clip") || tag.startsWith("cut") || tag.startsWith("sound") || tag.startsWith("layer") && tag != "layerX" ||
             tag in listOf("add", "music", "text", "layers", "cover", "muteAll")
         ) node.performSemanticsAction(SemanticsActions.OnClick) else node.performClick()
         ui.waitForIdle()
@@ -735,6 +736,90 @@ class EditorTest {
         val middle = picture.getPixel(picture.width / 2, picture.height / 2)
         assertTrue("saved the wrong moment", Color.blue(middle) > 180 && Color.red(middle) < 80)
         ui.onNodeWithTag("captureBack").performClick()
+    }
+
+    @Test fun roundedMaskCutsTheCorners() {
+        import()
+        only(0)
+        scrub(0)
+        tap("layers")
+        addLayerFrom("green.png")
+        slide("layerScale", 0.5f)
+        tap("mask-rounded")
+        val m = Movie(exportTo("rounded.mp4"))
+        assertTrue("middle lost", Color.green(m.at(1000)) > 150)
+        assertTrue("edge lost", Color.green(m.at(1000, 0.5f, 0.262f)) > 150)
+        assertTrue("corner not rounded", Color.red(m.at(1000, 0.256f, 0.262f)) > 180)
+    }
+
+    @Test fun moreStickersGoOnTheVideo() {
+        import()
+        only(0)
+        scrub(0)
+        tap("layers")
+        tap("sticker-rocket")
+        assertTrue(vm.timeline.layers.single().uri.startsWith("sticker:"))
+        slide("layerScale", 0.6f)
+        shot("31-sticker")
+        val frame = Movie(exportTo("rocket.mp4")).frame(1000)
+        var changed = 0
+        for (x in 0 until frame.width step 4) for (y in 0 until frame.height step 4) {
+            val p = frame.getPixel(x, y)
+            if (Color.green(p) > 100 || Color.blue(p) > 100) changed++
+        }
+        assertTrue("no sticker drawn: $changed", changed > 50)
+    }
+
+    @Test fun exportsAt4K() {
+        import()
+        only(0)
+        tap("export"); tap("size2160")
+        val m = Movie(exportTo("4k.mp4"))
+        assertEquals(3840, m.width)
+        assertEquals(2160, m.height)
+        isColour(m.at(1000), true, false, false)
+    }
+
+    @Test fun soundEffectPlaysWhereItWasPut() {
+        import()
+        tap("muteAll")
+        scrub(2000)
+        tap("music"); tap("sfx-beep")
+        assertEquals(listOf(2000L), vm.timeline.sounds.map { it.startMs })
+        shot("32-sound")
+        tap("done")
+        tap("export")
+        val heard = levels(exportTo("beep.mp4"))
+        assertTrue("sound before the effect: $heard", heard.subList(2, 18).all { it < 1500 })
+        assertTrue("effect missing: $heard", heard.subList(22, 28).all { it > 8000 })
+        assertTrue("effect did not stop: $heard", heard.subList(33, 55).all { it < 1500 })
+        tap("sound0"); tap("removeSound")
+        assertTrue(vm.timeline.sounds.isEmpty())
+    }
+
+    @Test fun voiceRecordingLandsOnTheTimeline() {
+        instrumentation.uiAutomation.grantRuntimePermission(app.packageName, android.Manifest.permission.RECORD_AUDIO)
+        import()
+        scrub(1000)
+        tap("music"); tap("record")
+        assertTrue("not recording: ${vm.message}", vm.recording)
+        Thread.sleep(2000)
+        tap("record")
+        val voice = vm.timeline.sounds.single()
+        assertEquals(1000L, voice.startMs)
+        assertTrue("recorded ${voice.durationMs} ms", voice.durationMs > 1000)
+        tap("done")
+        tap("export")
+        near(6000, Movie(exportTo("voice.mp4")).durationMs, 300)
+    }
+
+    @Test fun overlayFromTheHomePage() {
+        addFiles("red.mp4", "green.png")
+        tap("overlay")
+        ui.waitUntil(20_000) { vm.timeline.layers.size == 1 }
+        assertEquals(1, vm.timeline.clips.size)
+        shot("33-overlay")
+        isColour(Movie(exportTo("overlay.mp4")).at(1000), false, true, false)
     }
 
     @Test fun transitionsShowInPreviewAndExport() {
