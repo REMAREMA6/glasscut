@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -72,8 +73,8 @@ private fun TransitionPreview(timeline: Timeline, playheadMs: Long, width: Dp, h
         timeline.clips[i].transition != "none" || timeline.clips.getOrNull(i + 1)?.transition != null &&
             timeline.clips[i + 1].transition != "none"
     }.map { timeline.clips[it] }
-    val stills by produceState(emptyMap<Long, Bitmap>(), wanted, w, h) {
-        value = withContext(Dispatchers.IO) { wanted.associate { it.id to lastFrame(context, it, w, h) } }
+    val stills by produceState(emptyMap<Long, Bitmap>(), wanted, w, h, timeline.background) {
+        value = withContext(Dispatchers.IO) { wanted.associate { it.id to lastFrame(context, it, w, h, timeline.background) } }
     }
     val old = transition?.let { stills[timeline.clips[it.from].id] } ?: return
     Image(
@@ -112,9 +113,28 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
         val turned = (clip?.rotation ?: 0) % 180 != 0
         val density = LocalDensity.current
         Box(
-            Modifier.size(canvas.first, canvas.second).clipToBounds().background(Color.Black).testTag("preview"),
+            Modifier.size(canvas.first, canvas.second).clipToBounds()
+                .background(Color(backgroundColour(timeline.background))).testTag("preview"),
             contentAlignment = Alignment.Center,
         ) {
+            // The picture under the playhead, for the parts the player cannot draw itself.
+            val moment = clip?.sourceAt(playheadMs - timeline.startOf(timeline.indexAt(playheadMs)))?.let { it / 200 * 200 }
+            val needed = clip != null && (clip.area != "none" || timeline.background == "blur")
+            val still by produceState<Bitmap?>(null, clip, moment, needed) {
+                value = if (!needed) null else withContext(Dispatchers.IO) {
+                    val (w, h) = sizes[clip!!.uri] ?: (16 to 9)
+                    val wide = 360
+                    val tall = (wide / aspect(clip)).toInt().coerceAtLeast(2)
+                    frameAt(context, clip, moment!!, wide, tall)
+                }
+            }
+            val shown = still
+            if (timeline.background == "blur" && shown != null) {
+                Image(
+                    softened(shown).asImageBitmap(), null, Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
             val cutLeft = clip?.cropLeft ?: 0f
             val cutTop = clip?.cropTop ?: 0f
             val cutRight = clip?.cropRight ?: 0f
@@ -152,6 +172,14 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                         },
                     )
                 }
+            }
+            if (clip != null && clip.area != "none" && shown != null) {
+                val patch = remember(shown, clip) { areaPatch(shown, clip) }
+                Image(
+                    patch.asImageBitmap(), null,
+                    Modifier.requiredSize(picture.first, picture.second).testTag("area"),
+                    contentScale = ContentScale.FillBounds,
+                )
             }
             if (motion.white > 0f) {
                 Box(Modifier.requiredSize(picture.first, picture.second).background(Color.White.copy(alpha = motion.white)))

@@ -122,6 +122,8 @@ class EditorTest {
         tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
         tag in listOf("package", "saveTemplate", "mainTrack", "filePassword") || tag.startsWith("expiry") -> "project"
         tag.startsWith("fx-") -> "fx"
+        tag.startsWith("area") -> "area"
+        tag.startsWith("bg-") -> "canvas"
         tag in listOf("addMusic", "removeMusic", "beat", "autoBeats", "record", "removeSound") ||
             tag.startsWith("sfx-") -> "music"
         tag == "addLayer" || tag == "removeLayer" -> "layers"
@@ -946,6 +948,65 @@ class EditorTest {
         isColour(Movie(exportTo("key-green.mp4")).at(1000), true, false, false)
         slide("keyHue", 240f)
         isColour(Movie(exportTo("key-blue.mp4")).at(1000), false, true, false)
+    }
+
+    @Test fun canvasBackgroundFillsTheBars() {
+        import()
+        only(0)
+        tap("ratio9:16")
+        fun top(name: String) = Movie(exportTo(name)).at(1000, 0.5f, 0.05f)
+        isColour(top("bg-black.mp4"), false, false, false)
+        tap("bg-white")
+        isColour(top("bg-white.mp4"), true, true, true)
+        tap("bg-blur")
+        val blurred = Movie(exportTo("bg-blur.mp4"))
+        isColour(blurred.at(1000, 0.5f, 0.05f), true, false, false)
+        isColour(blurred.at(1000), true, false, false)
+        scrub(1000)
+        ui.waitUntil(10_000) { Color.red(onScreen(0.5f, 0.05f)) > 170 }
+        shot("39-blurred-background")
+    }
+
+    @Test fun mosaicBlurAndMagnifierChangeOnlyTheirPart() {
+        load("halves.mp4")
+        tap("clip0")
+        tap("area-mosaic")
+        slide("areaX", 0.525f)
+        slide("areaSize", 0.5f)
+        val mosaic = Movie(exportTo("mosaic.mp4"))
+        // Just left of the edge was white; its block takes the black at its middle.
+        isColour(mosaic.at(1000, 0.493f, 0.5f), false, false, false)
+        isColour(mosaic.at(1000, 0.493f, 0.1f), true, true, true)
+        scrub(1000)
+        ui.waitUntil(10_000) { Color.red(onScreen(0.493f, 0.5f)) < 90 }
+        shot("40-mosaic")
+        tap("area-blur")
+        slide("areaX", 0.5f)
+        val soft = Movie(exportTo("blur.mp4"))
+        val middle = Color.red(soft.at(1000, 0.497f, 0.5f))
+        assertTrue("edge is still sharp: $middle", middle in 60..220)
+        isColour(soft.at(1000, 0.497f, 0.1f), true, true, true)
+    }
+
+    @Test fun magnifierEnlargesTheMiddle() {
+        load("box.mp4")
+        tap("clip0")
+        tap("area-magnify")
+        slide("areaSize", 1f)
+        val m = Movie(exportTo("magnify.mp4"))
+        isColour(m.at(1000, 0.5f, 0.15f), true, true, true)
+        isColour(m.at(1000, 0.05f, 0.05f), false, false, false)
+        scrub(1000)
+        ui.waitUntil(10_000) { Color.red(onScreen(0.5f, 0.15f)) > 170 }
+        shot("41-magnifier")
+    }
+
+    @Test fun expiredProjectFilesDoNotOpen() {
+        import()
+        val out = java.io.ByteArrayOutputStream()
+        Drafts.pack(ui.activity, vm.timeline, out, "", System.currentTimeMillis() - 1000)
+        val failed = runCatching { Drafts.unpack(ui.activity, out.toByteArray().inputStream()) }.exceptionOrNull()
+        assertTrue("$failed", failed is Expired)
     }
 
     @Test fun transitionsShowInPreviewAndExport() {

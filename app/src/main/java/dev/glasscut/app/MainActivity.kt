@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.BackHandler
@@ -142,6 +143,7 @@ private fun Home(
                 OutlinedTextField(
                     password, { password = it }, Modifier.weight(1f).testTag("unlockPassword"),
                     label = { Text("Project password") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
                 )
                 TextButton({ vm.importProject(file, password) }, Modifier.testTag("unlock")) { Text("Open") }
             }

@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -40,6 +41,7 @@ fun Toolbar(vm: EditorViewModel, open: (String) -> Unit) {
         Tool("filter", "Filter", Icons.Filled.FilterVintage) { open("filter") }
         Tool("trim", "Trim", Icons.Filled.Code) { open("trim") }
         Tool("fx", "FX", Icons.Filled.AutoAwesome) { open("fx") }
+        Tool("area", "Mosaic", Icons.Filled.BlurOn) { open("area") }
         Tool("split", "Split", Icons.Filled.ContentCut, vm::split)
         Tool("delete", "Delete", Icons.Filled.Delete, vm::delete)
         Divider()
@@ -80,7 +82,7 @@ private fun Tool(tag: String, label: String, icon: ImageVector, onClick: () -> U
 private val TITLES = mapOf(
     "filter" to "Filter", "trim" to "Trim", "speed" to "Speed", "volume" to "Volume", "fade" to "Fade",
     "crop" to "Crop", "voice" to "Voice Effect", "text" to "Text", "music" to "Audio", "layers" to "Insert",
-    "canvas" to "Video Settings", "fx" to "FX", "transition" to "Transition", "export" to "Export", "project" to "Project",
+    "canvas" to "Video Settings", "fx" to "FX", "area" to "Mosaic and magnifier", "transition" to "Transition", "export" to "Export", "project" to "Project",
 )
 
 /** VN's pull-up panel: a title, a tick to close, and the controls. */
@@ -99,9 +101,31 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
             IconButton(close, Modifier.align(Alignment.CenterEnd).testTag("done")) { Icon(Icons.Filled.Check, "Done") }
         }
         when (name) {
-            "canvas" -> Panel {
-                listOf("original", "9:16", "1:1", "16:9").forEach { r ->
-                    Chip("ratio$r", if (r == "original") "Original" else r, vm.timeline.ratio == r) { vm.setRatio(r) }
+            "canvas" -> {
+                Panel {
+                    listOf("original", "9:16", "1:1", "16:9").forEach { r ->
+                        Chip("ratio$r", if (r == "original") "Original" else r, vm.timeline.ratio == r) { vm.setRatio(r) }
+                    }
+                }
+                Text("Background", Modifier.padding(horizontal = 12.dp))
+                Panel {
+                    BACKGROUNDS.forEach { (key, label) ->
+                        Chip("bg-$key", label, vm.timeline.background == key) { vm.setBackground(key) }
+                    }
+                }
+            }
+            "area" -> {
+                val clip = vm.selected
+                Panel {
+                    listOf("none" to "None", "mosaic" to "Mosaic", "blur" to "Blur", "magnify" to "Magnifier")
+                        .forEach { (key, label) ->
+                            Chip("area-$key", label, clip?.area == key) { vm.edit { it.copy(area = key) } }
+                        }
+                }
+                if (clip != null && clip.area != "none") {
+                    Adjust("areaX", "Across", clip.areaX, 0f..1f) { v -> vm.edit { it.copy(areaX = v) } }
+                    Adjust("areaY", "Down", clip.areaY, 0f..1f) { v -> vm.edit { it.copy(areaY = v) } }
+                    Adjust("areaSize", "Size", clip.areaSize, 0.1f..1f) { v -> vm.edit { it.copy(areaSize = v) } }
                 }
             }
             "project" -> ProjectPanel(vm, close)
@@ -239,6 +263,7 @@ private fun ProjectPanel(vm: EditorViewModel, close: () -> Unit) {
         password, { password = it },
         Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("filePassword"),
         label = { Text("Password for the project file (optional)") }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
     )
     Panel {
         listOf(0 to "Never expires", 1 to "1 day", 7 to "7 days", 30 to "30 days").forEach { (n, label) ->

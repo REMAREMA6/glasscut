@@ -16,14 +16,30 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlaySettings
 
 /** The last picture of a clip as it appears on a [width] by [height] canvas, edits included. */
-fun lastFrame(context: Context, clip: Clip, width: Int, height: Int): Bitmap {
+fun lastFrame(context: Context, clip: Clip, width: Int, height: Int, background: String = "black"): Bitmap =
+    frameAt(context, clip, clip.endMs - 40, width, height, background, if (clip.zoom) ZOOM_TO else 1f)
+
+/** A very soft copy: shrunk small and stretched again when drawn. */
+fun softened(picture: Bitmap): Bitmap =
+    Bitmap.createScaledBitmap(picture, 24, (24 * picture.height / picture.width).coerceAtLeast(1), true)
+
+/** One picture of a clip at [sourceMs] of its video, on a [width] by [height] canvas. */
+fun frameAt(
+    context: Context,
+    clip: Clip,
+    sourceMs: Long,
+    width: Int,
+    height: Int,
+    background: String = "black",
+    zoom: Float = 1f,
+): Bitmap {
     val canvasBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(canvasBitmap)
-    canvas.drawColor(Color.BLACK)
+    canvas.drawColor(backgroundColour(background))
     val r = MediaMetadataRetriever()
     val raw = try {
         r.setDataSource(context, Uri.parse(clip.uri))
-        r.getFrameAtTime((clip.endMs - 40).coerceAtLeast(clip.startMs) * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
+        r.getFrameAtTime(sourceMs.coerceAtLeast(clip.startMs) * 1000, MediaMetadataRetriever.OPTION_CLOSEST)
     } catch (e: RuntimeException) {
         null
     } finally {
@@ -40,18 +56,48 @@ fun lastFrame(context: Context, clip: Clip, width: Int, height: Int): Bitmap {
     val w = (turned.width * (1f - clip.cropLeft - clip.cropRight)).toInt().coerceAtLeast(1)
     val h = (turned.height * (1f - clip.cropTop - clip.cropBottom)).toInt().coerceAtLeast(1)
     val cut = Bitmap.createBitmap(turned, x, y, w, h)
-    val zoom = if (clip.zoom) ZOOM_TO else 1f
     val scale = minOf(width.toFloat() / w, height.toFloat() / h)
     val fitW = w * scale
     val fitH = h * scale
     val box = RectF((width - fitW) / 2, (height - fitH) / 2, (width + fitW) / 2, (height + fitH) / 2)
     val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(colourOf(clip)) }
+    if (background == "blur") {
+        val cover = maxOf(width.toFloat() / w, height.toFloat() / h)
+        val all = RectF((width - w * cover) / 2, (height - h * cover) / 2, (width + w * cover) / 2, (height + h * cover) / 2)
+        canvas.drawBitmap(softened(cut), null, all, paint)
+    }
     canvas.save()
     canvas.clipRect(box)
     canvas.scale(zoom, zoom, width / 2f, height / 2f)
     canvas.drawBitmap(cut, null, box, paint)
     canvas.restore()
     return canvasBitmap
+}
+
+/** Only the marked part of [picture], treated as export treats it; the rest is see-through. */
+fun areaPatch(picture: Bitmap, clip: Clip): Bitmap {
+    val w = picture.width
+    val h = picture.height
+    val all = IntArray(w * h).also { picture.getPixels(it, 0, w, 0, 0, w, h) }
+    val out = IntArray(w * h)
+    val cx = clip.areaX * w
+    val cy = clip.areaY * h
+    val half = clip.areaSize * h / 2f
+    fun at(x: Float, y: Float) = all[y.toInt().coerceIn(0, h - 1) * w + x.toInt().coerceIn(0, w - 1)]
+    val soft = if (clip.area == "blur") Bitmap.createScaledBitmap(softened(picture), w, h, true) else null
+    val step = (half / 2f).coerceAtLeast(1f)
+    for (y in 0 until h) for (x in 0 until w) {
+        val dx = x + 0.5f - cx
+        val dy = y + 0.5f - cy
+        val square = kotlin.math.abs(dx) < half && kotlin.math.abs(dy) < half
+        out[y * w + x] = when (clip.area) {
+            "mosaic" -> if (!square) 0 else
+                at(cx + Math.round(dx / step) * step, cy + Math.round(dy / step) * step)
+            "blur" -> if (!square) 0 else soft!!.getPixel(x, y)
+            else -> if (dx * dx + dy * dy >= half * half) 0 else at(cx + dx / 2f, cy + dy / 2f)
+        }
+    }
+    return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
 }
 
 /** What lies over the clip at one moment of a transition. Preview and export both draw this. */
