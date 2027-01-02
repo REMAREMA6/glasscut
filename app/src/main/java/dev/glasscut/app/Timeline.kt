@@ -289,6 +289,24 @@ fun beatCut(sources: List<Pair<String, Long>>, beats: List<Long>, songMs: Long, 
     return Timeline(clips, clips.size + 1L, music = music, beats = beats.filter { it < end })
 }
 
+/**
+ * A template's cuts and looks with other videos in them: each clip takes the next video in turn and
+ * carries on where that video was last used. [sources] are (uri, length).
+ */
+fun fillTemplate(template: Timeline, sources: List<Pair<String, Long>>): Timeline {
+    if (sources.isEmpty()) return template.copy(clips = emptyList())
+    val used = LongArray(sources.size)
+    val clips = template.clips.mapIndexed { i, clip ->
+        val pick = i % sources.size
+        val (uri, total) = sources[pick]
+        val length = minOf(clip.endMs - clip.startMs, total)
+        val from = if (used[pick] + length <= total) used[pick] else 0L
+        used[pick] = from + length
+        clip.copy(uri = uri, sourceDurationMs = total, startMs = from, endMs = from + length)
+    }
+    return template.copy(clips = clips)
+}
+
 const val FADE_MS = 500L
 
 const val TRANSITION_MS = 500L

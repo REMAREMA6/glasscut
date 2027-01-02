@@ -120,7 +120,7 @@ class EditorTest {
         tag.startsWith("ratio") -> "canvas"
         tag.startsWith("tr-") -> "cut1"
         tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
-        tag == "package" -> "project"
+        tag == "package" || tag == "saveTemplate" -> "project"
         tag in listOf("addMusic", "removeMusic", "beat", "autoBeats", "record", "removeSound") ||
             tag.startsWith("sfx-") -> "music"
         tag == "addLayer" || tag == "removeLayer" -> "layers"
@@ -810,6 +810,75 @@ class EditorTest {
         assertEquals(1, vm.timeline.clips.size)
         shot("33-overlay")
         isColour(Movie(exportTo("overlay.mp4")).at(1000), false, true, false)
+    }
+
+    private fun saved(): Bitmap {
+        ui.waitUntil(30_000) { !vm.busy }
+        val uri = requireNotNull(vm.lastCover) { "not saved: ${vm.message}" }
+        return app.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+    }
+
+    private fun one(name: String) {
+        val file = File(app.cacheDir, name)
+        instrumentation.context.assets.open(name).use { input -> file.outputStream().use { input.copyTo(it) } }
+        Intents.intending(anyIntent()).respondWith(
+            Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file)))
+        )
+    }
+
+    @Test fun editPhotoSavesTheChanges() {
+        one("green.png")
+        tap("editPhoto")
+        ui.waitUntil(10_000) { exists("photo") }
+        tap("photo-invert"); tap("shape1:1")
+        shot("34-photo")
+        tap("photoSave")
+        val picture = saved()
+        assertEquals(picture.width, picture.height)
+        isColour(picture.getPixel(picture.width / 2, picture.height / 2), true, false, true)
+        tap("photoBack")
+        assertTrue(exists("new"))
+    }
+
+    @Test fun collagePutsPhotosTogether() {
+        // Three different files: the picker hands the same one over only once.
+        val copies = List(3) { n ->
+            val file = File(app.cacheDir, "green$n.png")
+            instrumentation.context.assets.open("green.png").use { input -> file.outputStream().use { input.copyTo(it) } }
+            Uri.fromFile(file)
+        }
+        val data = Intent().apply {
+            clipData = ClipData.newRawUri("v", copies[0]).apply { copies.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        }
+        Intents.intending(anyIntent()).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, data))
+        tap("collage")
+        ui.waitUntil(10_000) { exists("collagePicture") }
+        tap("layout-grid")
+        shot("35-collage")
+        tap("collageSave")
+        val picture = saved()
+        val side = picture.width
+        assertEquals(side, picture.height)
+        isColour(picture.getPixel(side / 4, side / 4), false, true, false)
+        isColour(picture.getPixel(side * 3 / 4, side / 4), false, true, false)
+        isColour(picture.getPixel(side / 2, side * 3 / 4), false, true, false)
+        // The white border between the two photos on top.
+        isColour(picture.getPixel(side / 2, side / 4), true, true, true)
+    }
+
+    @Test fun templateRemakesTheCutWithOtherVideos() {
+        import()
+        scrub(1000); tap("split")
+        tap("saveTemplate")
+        tap("home")
+        shot("36-templates")
+        addFiles("halves.mp4")
+        tap("template0")
+        ui.waitUntil(20_000) { vm.timeline.clips.size == 3 }
+        assertTrue(vm.timeline.clips.all { it.uri.endsWith("halves.mp4") })
+        near(1000, lengths()[0])
+        tap("home"); tap("deleteTemplate0")
+        assertTrue(vm.templates.isEmpty())
     }
 
     @Test fun transitionsShowInPreviewAndExport() {

@@ -105,6 +105,7 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
             }
             "project" -> Panel {
                 Chip("package", "Save project file", false) { vm.packageProject(); close() }
+                Chip("saveTemplate", "Create template", false) { vm.saveTemplate(); close() }
             }
             "export" -> {
                 Panel {
