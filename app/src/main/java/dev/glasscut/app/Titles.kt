@@ -53,8 +53,31 @@ val TITLE_ANIMS = listOf("none" to "No animation", "fade" to "Fade", "pop" to "P
 
 private fun colourOr(text: String) = runCatching { Color.parseColor(text.trim()) }.getOrDefault(Color.WHITE)
 
-/** The title as a picture for a canvas [canvasHeight] tall. Preview and export both use it. */
-fun titleBitmap(title: Title, canvasHeight: Int): Bitmap {
+/** Breaks [text] into lines no wider than [max], at spaces where it can, inside a word where it must. */
+fun wrapText(text: String, max: Float, measure: (String) -> Float): List<String> = text.split("\n").flatMap { line ->
+    val out = mutableListOf<String>()
+    var current: String? = null
+    line.split(" ").forEach { word ->
+        val joined = current?.let { "$it $word" } ?: word
+        if (measure(joined) <= max) {
+            current = joined
+        } else {
+            current?.let { out += it }
+            var rest = word
+            while (rest.length > 1 && measure(rest) > max) {
+                var n = rest.length - 1
+                while (n > 1 && measure(rest.take(n)) > max) n--
+                out += rest.take(n)
+                rest = rest.drop(n)
+            }
+            current = rest
+        }
+    }
+    out + (current ?: "")
+}
+
+/** The title as a picture for a canvas of this size. Preview and export both use it. */
+fun titleBitmap(title: Title, canvasHeight: Int, canvasWidth: Int): Bitmap {
     val height = (title.size * canvasHeight).coerceAtLeast(8f)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = height
@@ -62,8 +85,8 @@ fun titleBitmap(title: Title, canvasHeight: Int): Bitmap {
         readFont(title.font)?.let { typeface = it }
     }
     val colours = title.color.split(",").map(::colourOr)
-    val lines = title.text.split("\n")
     val room = height * (0.3f + title.outline + title.glow)
+    val lines = wrapText(title.text, canvasWidth * 0.94f - 2 * room) { paint.measureText(it) }
     val wide = lines.maxOf { paint.measureText(it) }
     val bitmap = Bitmap.createBitmap(
         (wide + 2 * room).toInt().coerceAtLeast(1),
@@ -101,8 +124,8 @@ fun titleBitmap(title: Title, canvasHeight: Int): Bitmap {
 }
 
 /** Draws a title into one exported item which begins at [offsetMs] on the timeline. */
-class TitleOverlay(private val title: Title, private val offsetMs: Long, canvasHeight: Int) : BitmapOverlay() {
-    private val picture = titleBitmap(title, canvasHeight)
+class TitleOverlay(private val title: Title, private val offsetMs: Long, canvasHeight: Int, canvasWidth: Int) : BitmapOverlay() {
+    private val picture = titleBitmap(title, canvasHeight, canvasWidth)
     private var firstUs = Long.MAX_VALUE
 
     private fun timeline(us: Long): Long {

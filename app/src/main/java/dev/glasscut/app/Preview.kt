@@ -243,9 +243,10 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
 private fun TitlePreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
     val density = LocalDensity.current
     val tall = with(density) { height.toPx() }.toInt().coerceAtLeast(2)
+    val wide = with(density) { width.toPx() }.toInt().coerceAtLeast(2)
     timeline.titles.forEachIndexed { i, title ->
         if (!title.visibleAt(playheadMs)) return@forEachIndexed
-        val picture = remember(title, tall) { titleBitmap(title, tall) }
+        val picture = remember(title, tall, wide) { titleBitmap(title, tall, wide) }
         val (alpha, scale, rise) = title.lookAt(playheadMs)
         val (w, h) = with(density) { picture.width.toDp() to picture.height.toDp() }
         Image(
