@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -113,12 +114,17 @@ private fun ColumnScope.Recorder(vm: EditorViewModel, close: () -> Unit) {
         if (!rolling) return@LaunchedEffect
         scroll.scrollTo(0)
         seconds = 0
-        var ticks = 0
+        val began = SystemClock.elapsedRealtime()
+        var last = began
+        var left = 0f
         while (true) {
             delay(50)
-            // Speed is in dp a second.
-            scroll.scrollBy(speed * view.resources.displayMetrics.density / 20)
-            if (++ticks % 20 == 0) seconds++
+            // Measured by the real clock, so a slow phone scrolls at the same speed. Speed is in dp a second.
+            val now = SystemClock.elapsedRealtime()
+            left += speed * view.resources.displayMetrics.density * (now - last) / 1000
+            last = now
+            left -= scroll.scrollBy(left)
+            seconds = ((now - began) / 1000).toInt()
         }
     }
 
@@ -195,7 +201,7 @@ private fun ColumnScope.Recorder(vm: EditorViewModel, close: () -> Unit) {
                     Modifier.weight(1f).testTag("prompterSize"), valueRange = 16f..48f,
                 )
             }
-        } else Text("%d:%02d".format(seconds / 60, seconds % 60))
+        } else Text("%d:%02d".format(seconds / 60, seconds % 60), Modifier.testTag("prompterTime"))
         failed?.let { Text(it, fontSize = 13.sp) }
         Button(
             { if (rolling) stop() else start() },

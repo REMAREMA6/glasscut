@@ -1214,6 +1214,11 @@ class EditorTest {
         ui.waitUntil(20_000) { System.currentTimeMillis() > end }
         assertTrue("the script did not scroll: ${scrolled()}", scrolled() > 50f)
         shot("36-teleprompter-recording")
+        val time = ui.onNodeWithTag("prompterTime").fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        assertTrue("the timer shows $time after 4 seconds", time in listOf("0:03", "0:04", "0:05", "0:06"))
+        // 40 dp a second for about 4 seconds.
+        val dp = scrolled() / app.resources.displayMetrics.density
+        assertTrue("scrolled $dp dp in about 4 seconds at 40 dp a second", dp in 90f..260f)
         ui.onNodeWithTag("prompterRecord").performClick()
         ui.waitUntil(30_000) { vm.timeline.clips.size == 1 }
         assertTrue("recording too short: ${vm.timeline.durationMs}", vm.timeline.durationMs > 1500)
