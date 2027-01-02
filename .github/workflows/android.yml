@@ -50,7 +50,10 @@ jobs:
         shell: bash
         run: |
           mkdir -p evidence
-          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee evidence/unit.log
+          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee evidence/unit.log || {
+            grep -E "^e: |Test.*FAILED|Error:|wrong|Exception" evidence/unit.log | head -60 | awk '{printf "%s%%0A", $0} END {print ""}' | sed 's/^/::error::/'
+            exit 1
+          }
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
