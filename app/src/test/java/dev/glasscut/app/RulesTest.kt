@@ -60,4 +60,9 @@ class RulesTest {
         assertEquals(0.2f, mask.pointsAt(500).first().first, 0.001f)
         assertEquals(0.4f, mask.pointsAt(2000).first().first, 0.001f)
     }
+
+    @Test fun wrappedTextNeverRunsPastTheWidth() {
+        val lines = wrapText("one two three\n" + "x".repeat(25), 10f) { it.length.toFloat() }
+        assertEquals(listOf("one two", "three", "x".repeat(10), "x".repeat(10), "x".repeat(5)), lines)
+    }
 }
