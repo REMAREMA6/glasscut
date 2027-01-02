@@ -101,6 +101,9 @@ fun curveAt(points: List<Float>, at: Float): Float {
     return points[i] + (points[i + 1] - points[i]) * (x - i)
 }
 
+/** A sound effect or voice recording, starting [startMs] into the timeline. */
+data class Sound(val id: Long, val uri: String, val name: String, val startMs: Long, val durationMs: Long)
+
 /** Immutable edit model, so undo and redo are just a list of past timelines. */
 data class Timeline(
     val clips: List<Clip> = emptyList(),
@@ -117,7 +120,14 @@ data class Timeline(
     val beats: List<Long> = emptyList(),
     /** Drawn over the main track, later ones on top. */
     val layers: List<Layer> = emptyList(),
+    /** Played over the video and music. */
+    val sounds: List<Sound> = emptyList(),
 ) {
+    fun addSound(uri: String, name: String, startMs: Long, lengthMs: Long): Timeline =
+        copy(sounds = sounds + Sound(nextId, uri, name, startMs, lengthMs), nextId = nextId + 1)
+
+    fun removeSound(id: Long): Timeline = copy(sounds = sounds.filterNot { it.id == id })
+
     fun addLayer(uri: String, isVideo: Boolean, startMs: Long, lengthMs: Long): Timeline =
         copy(layers = layers + Layer(nextId, uri, isVideo, startMs, lengthMs), nextId = nextId + 1)
 

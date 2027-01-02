@@ -1,5 +1,10 @@
 package dev.glasscut.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -73,7 +78,7 @@ private fun Tool(tag: String, label: String, icon: ImageVector, onClick: () -> U
 
 private val TITLES = mapOf(
     "filter" to "Filter", "trim" to "Trim", "speed" to "Speed", "volume" to "Volume", "fade" to "Fade",
-    "crop" to "Crop", "voice" to "Voice Effect", "text" to "Text", "music" to "Music", "layers" to "Insert",
+    "crop" to "Crop", "voice" to "Voice Effect", "text" to "Text", "music" to "Audio", "layers" to "Insert",
     "canvas" to "Video Settings", "transition" to "Transition", "export" to "Export", "project" to "Project",
 )
 
@@ -124,6 +129,9 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                     enabled = vm.timeline.clips.isNotEmpty() && !vm.exporting,
                 ) { Text("Export") }
             }
+            "music" -> AudioExtras(vm)
+        }
+        when (name) {
             "music" -> Panel {
                 if (vm.timeline.music == null) Chip("addMusic", "Add music", false, musicPicker)
                 else Chip("removeMusic", "Remove music", false) { vm.setMusic(null) }
@@ -215,6 +223,25 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 }
             }
         }
+    }
+}
+
+/** Sound effects and voice recording. */
+@Composable
+private fun AudioExtras(vm: EditorViewModel) {
+    val context = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) vm.startRecording() else vm.microphoneRefused()
+    }
+    Panel {
+        Chip("record", if (vm.recording) "Stop recording" else "Record voice", vm.recording) {
+            if (vm.recording) vm.stopRecording()
+            else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                vm.startRecording()
+            } else ask.launch(Manifest.permission.RECORD_AUDIO)
+        }
+        EFFECTS.forEach { (key, label) -> Chip("sfx-$key", label, false) { vm.addEffect(key) } }
+        if (vm.timeline.sounds.any { it.id == vm.soundId }) Chip("removeSound", "Delete sound", false) { vm.removeSound() }
     }
 }
 

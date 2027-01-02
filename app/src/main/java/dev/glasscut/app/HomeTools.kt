@@ -50,10 +50,16 @@ fun HomeTools(vm: EditorViewModel, capture: (Uri) -> Unit) {
     val one = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) {
         if (it != null) capture(it)
     }
+    val layered = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) {
+        vm.overlay(it)
+    }
     Text("Tools", fontSize = 20.sp, fontWeight = FontWeight.Bold)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         HomeTool("beatsClips", "BeatsClips", Icons.Filled.MusicNote) { many.launch(VIDEOS) }
         HomeTool("frameCapture", "Frame Capture", Icons.Filled.PhotoCamera) { one.launch(VIDEOS) }
+        HomeTool("overlay", "Overlay", Icons.Filled.Layers) {
+            layered.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        }
     }
 }
 

@@ -119,6 +119,16 @@ fun Tracks(
                     Modifier.offset(x = start).wide(length).height(TRACK).clip(RoundedCornerShape(6.dp))
                         .background(Color(0xFF555555)).clickable { open("music") }.testTag("musicBar"),
                 ) { Text("Music", Modifier.padding(start = 8.dp, top = 2.dp), fontSize = 11.sp) }
+                timeline.sounds.forEachIndexed { i, sound ->
+                    Box(
+                        Modifier.offset(x = start + (dpPerMs * sound.startMs).dp)
+                            .wide((dpPerMs * sound.durationMs).dp.coerceAtLeast(24.dp)).height(TRACK).padding(top = 16.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (vm.soundId == sound.id) Color(0xFFDDDDDD) else Color(0xFF8A8A8A))
+                            .clickable { vm.soundId = sound.id; open("music") }.testTag("sound$i"),
+                        contentAlignment = Alignment.CenterStart,
+                    ) { Text(sound.name, Modifier.padding(horizontal = 4.dp), color = Color.Black, fontSize = 10.sp, maxLines = 1) }
+                }
                 if (timeline.beats.isNotEmpty()) {
                     Canvas(Modifier.offset(x = start).wide(length).height(TRACK).testTag("beats")) {
                         timeline.beats.forEach {
