@@ -124,6 +124,8 @@ class EditorTest {
         tag.startsWith("fx-") -> "fx"
         tag.startsWith("area") -> "area"
         tag.startsWith("bg-") -> "canvas"
+        tag.startsWith("lut-") -> "filter"
+        tag == "denoise" -> "volume"
         tag in listOf("addMusic", "removeMusic", "beat", "autoBeats", "record", "removeSound") ||
             tag.startsWith("sfx-") -> "music"
         tag == "addLayer" || tag == "removeLayer" -> "layers"
@@ -1007,6 +1009,56 @@ class EditorTest {
         Drafts.pack(ui.activity, vm.timeline, out, "", System.currentTimeMillis() - 1000)
         val failed = runCatching { Drafts.unpack(ui.activity, out.toByteArray().inputStream()) }.exceptionOrNull()
         assertTrue("$failed", failed is Expired)
+    }
+
+    private fun answerWith(file: File) = Intents.intending(anyIntent())
+        .respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(Uri.fromFile(file))))
+
+    @Test fun importedLutRegradesTheClip() {
+        import()
+        only(0)
+        // Swaps red and blue.
+        val file = File(app.cacheDir, "swap.cube")
+        val lines = StringBuilder("LUT_3D_SIZE 2\n")
+        for (b in 0..1) for (g in 0..1) for (r in 0..1) lines.append("$b $g $r\n")
+        file.writeText(lines.toString())
+        answerWith(file)
+        tap("lut-import")
+        ui.waitUntil(10_000) { vm.timeline.clips.single().lut.isNotEmpty() }
+        isColour(Movie(exportTo("lut.mp4")).at(1000), false, false, true)
+        scrub(1000)
+        ui.waitUntil(10_000) { Color.blue(onScreen(0.5f, 0.5f)) > 170 }
+        shot("42-lut")
+    }
+
+    @Test fun pictureBackgroundFillsTheBars() {
+        import()
+        only(0)
+        tap("ratio9:16")
+        val file = File(app.cacheDir, "green.png")
+        instrumentation.context.assets.open("green.png").use { input -> file.outputStream().use { input.copyTo(it) } }
+        answerWith(file)
+        tap("bg-picture")
+        ui.waitUntil(10_000) { vm.timeline.background.startsWith("picture:") }
+        val movie = Movie(exportTo("picture-bg.mp4"))
+        isColour(movie.at(1000, 0.5f, 0.05f), false, true, false)
+        isColour(movie.at(1000), true, false, false)
+        scrub(1000)
+        ui.waitUntil(10_000) { Color.green(onScreen(0.5f, 0.05f)) > 150 }
+        shot("43-picture-background")
+    }
+
+    @Test fun noiseReductionQuietensHissButKeepsTheTone() {
+        load("noisy.mp4")
+        tap("clip0")
+        val before = levels(exportTo("noisy-before.mp4"))
+        tap("denoise")
+        assertTrue(vm.timeline.clips.single().denoise)
+        val after = levels(exportTo("noisy-after.mp4"))
+        fun part(all: List<Int>, from: Int) = all.subList(from, from + 6).average()
+        // Hiss alone for a second, then a tone for a second, then hiss again.
+        assertTrue("hiss ${part(before, 22)} to ${part(after, 22)}", part(after, 22) < part(before, 22) * 0.5)
+        assertTrue("tone ${part(before, 12)} to ${part(after, 12)}", part(after, 12) > part(before, 12) * 0.7)
     }
 
     @Test fun transitionsShowInPreviewAndExport() {

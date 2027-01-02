@@ -299,6 +299,37 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setBackground(key: String) = change(timeline.copy(background = key))
 
+    /** Imported colour tables, newest last. */
+    var luts by mutableStateOf(listLuts())
+        private set
+
+    private fun listLuts(): List<File> =
+        File(getApplication<Application>().filesDir, "luts").listFiles()?.sortedBy { it.lastModified() }.orEmpty()
+
+    fun importLut(uri: Uri) {
+        val app = getApplication<Application>()
+        val text = runCatching {
+            app.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+        }.getOrNull()
+        if (text == null || parseCube(text) == null) {
+            message = "That is not a 3D .cube file"
+            return
+        }
+        val folder = File(app.filesDir, "luts").apply { mkdirs() }
+        val file = File(folder, "lut_${System.currentTimeMillis()}.cube").apply { writeText(text) }
+        luts = listLuts()
+        edit { it.copy(lut = Uri.fromFile(file).toString()) }
+    }
+
+    fun setPictureBackground(uri: Uri) {
+        val app = getApplication<Application>()
+        val file = File(app.filesDir, "background_${System.currentTimeMillis()}")
+        val copied = runCatching {
+            app.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
+        }.isSuccess
+        if (copied) setBackground("picture:" + Uri.fromFile(file)) else message = "Could not read that picture"
+    }
+
     fun toggleMainTrack() = change(timeline.copy(mainTrack = !timeline.mainTrack))
 
     var soundId by mutableStateOf<Long?>(null)

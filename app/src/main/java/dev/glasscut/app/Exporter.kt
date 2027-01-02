@@ -25,6 +25,7 @@ import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.TextureOverlay
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
@@ -113,6 +114,7 @@ private fun render(
             if (segment.speed != 1f || clip.pitch != 1f) {
                 audio += SonicAudioProcessor().apply { setSpeed(segment.speed); setPitch(clip.pitch) }
             }
+            if (clip.denoise) audio.add(0, DenoiseAudio())
             val level = if (clip.muted) 0f else clip.volume
             if (level != 1f) audio += gain(level)
             if (clip.soundFade) audio += SoundFade(clip.durationMs, offset)
@@ -121,10 +123,19 @@ private fun render(
             if (clip.zoom) video += Zoom(clip.durationMs, offset)
             if (clip.effect in listOf("flash", "strobe")) video += Flash(clip.effect, offset)
             else if (clip.effect != "none") video += Move(clip.effect, width.toFloat() / height, offset)
-            video += if (timeline.background == "black") {
+            val picture = backgroundUri(timeline.background)
+            video += if (timeline.background == "black" || picture != null) {
                 Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
             } else {
                 Backdrop(width, height, timeline.background)
+            }
+            if (picture != null) {
+                var shape = displaySize(context, clip.uri)
+                if (clip.rotation % 180 != 0) shape = shape.second to shape.first
+                val aspect = shape.first * (1f - clip.cropLeft - clip.cropRight) /
+                    (shape.second * (1f - clip.cropTop - clip.cropBottom))
+                val around = surround(context, picture, width, height, aspect)
+                video += OverlayEffect(ImmutableList.of<TextureOverlay>(BitmapOverlay.createStaticBitmapOverlay(around)))
             }
             val at = timeline.startOf(timeline.clips.indexOf(clip)) + offset
             val index = timeline.clips.indexOf(clip)
@@ -345,7 +356,7 @@ fun saveCover(context: Context, timeline: Timeline, positionMs: Long, onDone: (R
     // Render that one moment through the same pipeline as the video.
     val still = clip.copy(
         startMs = at, endMs = at + Timeline.MIN_MS, curve = emptyList(), speed = 1f,
-        fade = false, soundFade = false, zoom = false, textFadeIn = false, transition = "none", effect = "none", area = "none",
+        fade = false, soundFade = false, zoom = false, textFadeIn = false, transition = "none", effect = "none", area = "none", denoise = false,
     )
     export(context, timeline.copy(
         clips = listOf(still), music = null, sounds = emptyList(), fps = 0,

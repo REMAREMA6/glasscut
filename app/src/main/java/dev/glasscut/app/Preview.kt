@@ -119,7 +119,7 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
         ) {
             // The picture under the playhead, for the parts the player cannot draw itself.
             val moment = clip?.sourceAt(playheadMs - timeline.startOf(timeline.indexAt(playheadMs)))?.let { it / 200 * 200 }
-            val needed = clip != null && (clip.area != "none" || timeline.background == "blur")
+            val needed = clip != null && (clip.area != "none" || clip.lut.isNotEmpty() || timeline.background == "blur")
             val still by produceState<Bitmap?>(null, clip, moment, needed) {
                 value = if (!needed) null else withContext(Dispatchers.IO) {
                     val (w, h) = sizes[clip!!.uri] ?: (16 to 9)
@@ -129,6 +129,15 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                 }
             }
             val shown = still
+            val wallpaper = backgroundUri(timeline.background)
+            if (wallpaper != null) {
+                val behind by produceState<Bitmap?>(null, wallpaper) {
+                    value = withContext(Dispatchers.IO) { coverPicture(context, wallpaper, 720, 720) }
+                }
+                behind?.let {
+                    Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                }
+            }
             if (timeline.background == "blur" && shown != null) {
                 Image(
                     softened(shown).asImageBitmap(), null, Modifier.fillMaxSize(),
@@ -171,6 +180,13 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                             view.setLayerPaint(paint)
                         },
                     )
+                    // The player cannot grade with a colour table, so a graded still covers it.
+                    if (clip != null && clip.lut.isNotEmpty() && shown != null) {
+                        Image(
+                            shown.asImageBitmap(), null, Modifier.fillMaxSize().testTag("graded"),
+                            contentScale = ContentScale.FillBounds,
+                        )
+                    }
                 }
             }
             if (clip != null && clip.area != "none" && shown != null) {

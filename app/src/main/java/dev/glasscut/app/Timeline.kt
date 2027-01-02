@@ -43,6 +43,10 @@ data class Clip(
     val areaX: Float = 0.5f,
     val areaY: Float = 0.5f,
     val areaSize: Float = 0.4f,
+    /** A copied .cube colour table to grade with, or empty. */
+    val lut: String = "",
+    /** Takes steady hiss and hum out of the clip's sound. */
+    val denoise: Boolean = false,
 ) {
     /** Stretches of the source that each play at one speed. */
     fun segments(): List<Segment> {
@@ -446,6 +450,10 @@ fun zoomAt(localMs: Long, durationMs: Long): Float =
 
 fun aspectOf(ratio: String): Float? = when (ratio) {
     "9:16" -> 9f / 16f
+    "4:5" -> 4f / 5f
+    "3:4" -> 3f / 4f
+    "4:3" -> 4f / 3f
+    "21:9" -> 21f / 9f
     "1:1" -> 1f
     "16:9" -> 16f / 9f
     else -> null

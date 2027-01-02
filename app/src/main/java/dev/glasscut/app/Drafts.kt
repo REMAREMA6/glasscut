@@ -64,12 +64,14 @@ object Drafts {
         val sink = if (password.isEmpty()) out else Lock.seal(out, password)
         val names = LinkedHashMap<String, String>()
         val used = timeline.clips.map { it.uri } + listOfNotNull(timeline.music) + timeline.sounds.map { it.uri } +
-            timeline.layers.map { it.uri }.filterNot { it.startsWith("sticker:") }
+            timeline.layers.map { it.uri }.filterNot { it.startsWith("sticker:") } +
+            timeline.clips.map { it.lut }.filter { it.isNotEmpty() } + listOfNotNull(backgroundUri(timeline.background))
         used.forEach {
             names.getOrPut(it) { "media_${names.size}" }
         }
         val portable = timeline.copy(
-            clips = timeline.clips.map { it.copy(uri = names.getValue(it.uri)) },
+            clips = timeline.clips.map { it.copy(uri = names.getValue(it.uri), lut = names[it.lut] ?: "") },
+            background = backgroundUri(timeline.background)?.let { "picture:" + names.getValue(it) } ?: timeline.background,
             music = timeline.music?.let { names.getValue(it) },
             layers = timeline.layers.map { it.copy(uri = names[it.uri] ?: it.uri) },
             sounds = timeline.sounds.map { it.copy(uri = names.getValue(it.uri)) },
@@ -107,7 +109,10 @@ object Drafts {
         val portable = fromJson(JSONObject(requireNotNull(json) { "Not a GlassCut project" }))
         fun local(name: String) = Uri.fromFile(File(media, name).also { require(it.exists()) }).toString()
         val timeline = portable.copy(
-            clips = portable.clips.map { it.copy(uri = local(it.uri)) },
+            clips = portable.clips.map {
+                it.copy(uri = local(it.uri), lut = if (it.lut.isEmpty()) "" else local(it.lut))
+            },
+            background = backgroundUri(portable.background)?.let { "picture:" + local(it) } ?: portable.background,
             music = portable.music?.let(::local),
             layers = portable.layers.map {
                 if (it.uri.startsWith("sticker:")) it else it.copy(uri = local(it.uri))
@@ -151,7 +156,7 @@ object Drafts {
                 .put("textSize", c.textSize).put("textPlace", c.textPlace)
                 .put("textColor", c.textColor).put("textFadeIn", c.textFadeIn)
                 .put("transition", c.transition).put("effect", c.effect).put("area", c.area)
-                .put("areaX", c.areaX.toDouble()).put("areaY", c.areaY.toDouble()).put("areaSize", c.areaSize.toDouble())
+                .put("areaX", c.areaX.toDouble()).put("areaY", c.areaY.toDouble()).put("areaSize", c.areaSize.toDouble()).put("lut", c.lut).put("denoise", c.denoise)
         }))
 
     private fun JSONObject.float(key: String) = getDouble(key).toFloat()
@@ -192,7 +197,7 @@ object Drafts {
                 c.optString("textColor", "white"), c.optBoolean("textFadeIn"),
                 c.optString("transition", "none"), c.optString("effect", "none"), c.optString("area", "none"),
                 c.optDouble("areaX", 0.5).toFloat(), c.optDouble("areaY", 0.5).toFloat(),
-                c.optDouble("areaSize", 0.4).toFloat(),
+                c.optDouble("areaSize", 0.4).toFloat(), c.optString("lut"), c.optBoolean("denoise"),
             )
         }
         return Timeline(

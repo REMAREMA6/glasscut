@@ -55,17 +55,28 @@ fun frameAt(
     val y = (turned.height * clip.cropTop).toInt()
     val w = (turned.width * (1f - clip.cropLeft - clip.cropRight)).toInt().coerceAtLeast(1)
     val h = (turned.height * (1f - clip.cropTop - clip.cropBottom)).toInt().coerceAtLeast(1)
-    val cut = Bitmap.createBitmap(turned, x, y, w, h)
-    val scale = minOf(width.toFloat() / w, height.toFloat() / h)
-    val fitW = w * scale
-    val fitH = h * scale
+    var cut = Bitmap.createBitmap(turned, x, y, w, h)
+    val lut = if (clip.lut.isEmpty()) null else readLut(clip.lut)
+    if (lut != null) {
+        val small = Bitmap.createScaledBitmap(cut, minOf(w, width), (minOf(w, width) * h / w).coerceAtLeast(1), true)
+        val pixels = IntArray(small.width * small.height)
+        small.getPixels(pixels, 0, small.width, 0, 0, small.width, small.height)
+        lut.apply(pixels)
+        cut = Bitmap.createBitmap(pixels, small.width, small.height, Bitmap.Config.ARGB_8888)
+    }
+    val scale = minOf(width.toFloat() / cut.width, height.toFloat() / cut.height)
+    val fitW = cut.width * scale
+    val fitH = cut.height * scale
     val box = RectF((width - fitW) / 2, (height - fitH) / 2, (width + fitW) / 2, (height + fitH) / 2)
     val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(colourOf(clip)) }
     if (background == "blur") {
-        val cover = maxOf(width.toFloat() / w, height.toFloat() / h)
-        val all = RectF((width - w * cover) / 2, (height - h * cover) / 2, (width + w * cover) / 2, (height + h * cover) / 2)
+        val cover = maxOf(width.toFloat() / cut.width, height.toFloat() / cut.height)
+        val cw = cut.width * cover
+        val ch = cut.height * cover
+        val all = RectF((width - cw) / 2, (height - ch) / 2, (width + cw) / 2, (height + ch) / 2)
         canvas.drawBitmap(softened(cut), null, all, paint)
     }
+    backgroundUri(background)?.let { canvas.drawBitmap(coverPicture(context, it, width, height), 0f, 0f, null) }
     canvas.save()
     canvas.clipRect(box)
     canvas.scale(zoom, zoom, width / 2f, height / 2f)
