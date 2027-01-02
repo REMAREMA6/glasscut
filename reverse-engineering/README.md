@@ -15,7 +15,7 @@ Studied 2 January 2027 for GlassCut. Two kinds of evidence, never mixed:
 | Flowblade | desktop | yes | opening screen and filter list only |
 | ClearCut | Android | yes | new project with a clip, most toolbar buttons and panels |
 | Open Video Editor | Android | yes | editor with one clip, menus |
-| LibreCuts | Android | partly | picker and editor with a clip; its tools were blocked by a system tip |
+| LibreCuts | Android | partly | picker and editor with a clip; tools not tried (a system tip covered them; checking stopped at the owner's request) |
 | Olive, OpenCut | desktop, web | no | |
 
 No effect, transition or export was applied and judged on its output.
