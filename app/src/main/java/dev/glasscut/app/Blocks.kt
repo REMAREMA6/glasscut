@@ -128,7 +128,11 @@ fun stackHeight(rows: Int, least: Dp = 36.dp): Dp = (ROW * rows + 16.dp).coerceI
 
 /** Rows stacked and scrollable when there are more than fit. */
 @Composable
-fun Stack(rows: Int, height: Dp, content: @Composable BoxScope.() -> Unit) =
-    Box(Modifier.fillMaxWidth().height(height).verticalScroll(rememberScrollState())) {
-        Box(Modifier.fillMaxWidth().height((ROW * rows + 16.dp).coerceAtLeast(height)), content = content)
+fun Stack(rows: Int, height: Dp, content: @Composable BoxScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    val tall = (ROW * rows + 16.dp).coerceAtLeast(height)
+    // Only scrolls when there is more than fits, so a plain row takes drags as it is.
+    Box(Modifier.fillMaxWidth().height(height).then(if (tall > height) Modifier.verticalScroll(scroll) else Modifier)) {
+        Box(Modifier.fillMaxWidth().height(tall), content = content)
     }
+}

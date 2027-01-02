@@ -264,7 +264,7 @@ void main() {
   c += (uHighTint - 0.502) * smoothstep(0.5, 1.0, l);
   c = vec3(bend(c.r), bend(c.g), bend(c.b));
   if (uVignette > 0.0) c *= 1.0 - uVignette * smoothstep(0.25, 0.7, distance(vUv, vec2(0.5)));
-  if (uGrain > 0.0) c += (noise(vUv * (1.0 + uSeed)) - 0.5) * uGrain * 0.5;
+  if (uGrain > 0.0) c += (noise(floor(vUv / (uPixel * 2.0)) * 0.013 + uSeed) - 0.5) * uGrain * 0.5;
   c = clamp(c, 0.0, 1.0);
   if (uMasked > 0.5) c = mix(plain, c, texture2D(uMask, vec2(vUv.x, 1.0 - vUv.y)).r);
   if (vUv.x < uCut.x || vUv.x > 1.0 - uCut.z || 1.0 - vUv.y < uCut.y || 1.0 - vUv.y > 1.0 - uCut.w) c = vec3(0.0);
