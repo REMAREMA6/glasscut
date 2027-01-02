@@ -1,1 +1,0 @@
-dev.glasscut.app.EditorTest#rule02_dragTrimSnap,dev.glasscut.app.EditorTest#soundsAreSplitAndDraggedOnTheTimeline,dev.glasscut.app.EditorTest#rule05_toneAndLibrary,dev.glasscut.app.EditorTest#rule08_curve,dev.glasscut.app.EditorTest#rule11_texture,dev.glasscut.app.EditorTest#rule13_mask
