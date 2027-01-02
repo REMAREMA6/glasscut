@@ -39,7 +39,8 @@ Required: `id`, `uri`, `source` (length of the file).
 - Picture: `filter` ("none", "mono", "invert", "warm", "cool"), `brightness`, `contrast`, `saturation`
   (each -0.8 to 0.8), `rotation`, `flipped`, `fade`, `lut` (a .cube file),
   `cropLeft`, `cropTop`, `cropRight`, `cropBottom` (shares of the picture).
-- `transition` into this clip: see `TRANSITIONS` in `Transitions.kt`.
+- `transition` into this clip: see `TRANSITIONS` in `Transitions.kt`. `transitionMs` is its length
+  (100 to 3000, default 500).
 - `effect`, one whole-clip effect: see `EFFECT_NAMES` in `Timeline.kt`.
 - `keys`: keyframes, `{"at", "zoom", "x", "y", "turn"}`. `at` counts from the clip's start on the
   timeline. `x` 1 moves the picture right by half its width, `y` 1 up by half its height.
@@ -72,3 +73,10 @@ Required: `id`, `uri` (a file, or "sticker:" followed by an emoji), `start`, `le
 `video` (true for a video), `x`, `y`, `scale` (width as a share of the frame), `opacity`, `turn`,
 `mask` ("none", "circle", "rounded"), `chroma` ("none", "green", "blue"), `blend`,
 `keys` (`{"at", "x", "y", "scale", "turn", "opacity"}`).
+
+## Getting the edit back
+
+In the editor: the **...** menu, **Save changes only**. The zip in Downloads holds no videos:
+
+- `project.json`: the edit as it is now. Files appear by name, and `files` gives each one's size in bytes.
+- `changes.txt`: one line for each thing added, removed, reordered or altered since the project was opened.
