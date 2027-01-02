@@ -841,7 +841,16 @@ class EditorTest {
     }
 
     @Test fun collagePutsPhotosTogether() {
-        addFiles("green.png", "green.png", "green.png")
+        // Three different files: the picker hands the same one over only once.
+        val copies = List(3) { n ->
+            val file = File(app.cacheDir, "green$n.png")
+            instrumentation.context.assets.open("green.png").use { input -> file.outputStream().use { input.copyTo(it) } }
+            Uri.fromFile(file)
+        }
+        val data = Intent().apply {
+            clipData = ClipData.newRawUri("v", copies[0]).apply { copies.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        }
+        Intents.intending(anyIntent()).respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, data))
         tap("collage")
         ui.waitUntil(10_000) { exists("collagePicture") }
         tap("layout-grid")
