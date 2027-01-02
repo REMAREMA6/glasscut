@@ -1,5 +1,7 @@
 set -x
 mkdir -p apks evidence
+adb shell settings put global hide_error_dialogs 1
+sleep 45
 get() { curl -sSL -o "apks/$1.apk" "$2"; ls -l "apks/$1.apk"; }
 get librecuts https://github.com/tharunbirla/LibreCuts/releases/download/v1.0-beta7/LibreCuts-x86_64.apk
 get open-video-editor https://github.com/devhyper/open-video-editor/releases/download/v1.1.3/app-release.apk

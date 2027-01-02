@@ -49,9 +49,12 @@ def enter():
     adb("shell", "am", "force-stop", pkg)
     adb("shell", "monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(8)
     seen = []
-    for step in range(12):
+    for step in range(16):
         nodes = dump(); shot(f"enter{step:02d}")
         say(f"enter{step:02d}", labels(nodes))
+        stuck = [n for n in nodes if n["label"] == "Wait" and n["click"]]
+        if stuck:
+            tap(stuck[0], 8); continue
         picker = nodes and nodes[0]["pkg"] != pkg
         target = None
         if picker:
