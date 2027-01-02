@@ -68,6 +68,15 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           script: bash scripts/emulator-test.sh
+      # The screenshots the tests took, on a branch so they can be looked at.
+      - name: Keep the screenshots
+        if: always() && github.event_name == 'pull_request'
+        run: |
+          d=$(find evidence -type d -name shots | head -1)
+          [ -n "$d" ] || exit 0
+          cp -r "$d" /tmp/shots && cd /tmp/shots && git init -q -b ci-shots && git add . &&
+          git -c user.name="${{ github.repository_owner }}" -c user.email="${{ github.repository_owner }}@users.noreply.github.com" commit -qm "Screenshots of the last test run" &&
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: evidence, path: evidence, if-no-files-found: warn }
