@@ -65,7 +65,7 @@ object Drafts {
         val names = LinkedHashMap<String, String>()
         val used = timeline.clips.map { it.uri } + listOfNotNull(timeline.music) + timeline.sounds.map { it.uri } +
             timeline.layers.map { it.uri }.filterNot { it.startsWith("sticker:") } +
-            timeline.clips.flatMap { listOf(it.lut, it.font) }.filter { it.isNotEmpty() } + listOfNotNull(backgroundUri(timeline.background))
+            (timeline.clips.flatMap { listOf(it.lut, it.font) } + timeline.titles.map { it.font }).filter { it.isNotEmpty() } + listOfNotNull(backgroundUri(timeline.background))
         used.forEach {
             names.getOrPut(it) { "media_${names.size}" }
         }
@@ -74,6 +74,7 @@ object Drafts {
             background = backgroundUri(timeline.background)?.let { "picture:" + names.getValue(it) } ?: timeline.background,
             music = timeline.music?.let { names.getValue(it) },
             layers = timeline.layers.map { it.copy(uri = names[it.uri] ?: it.uri) },
+            titles = timeline.titles.map { it.copy(font = names[it.font] ?: "") },
             sounds = timeline.sounds.map { it.copy(uri = names.getValue(it.uri)) },
         )
         ZipOutputStream(sink).use { zip ->
@@ -121,6 +122,7 @@ object Drafts {
                 if (it.uri.startsWith("sticker:")) it else it.copy(uri = local(it.uri))
             },
             sounds = portable.sounds.map { it.copy(uri = local(it.uri)) },
+            titles = portable.titles.map { it.copy(font = if (it.font.isEmpty()) "" else local(it.font)) },
         )
         save(context, id, timeline)
         return Draft(id, System.currentTimeMillis(), timeline)
@@ -131,7 +133,15 @@ object Drafts {
         .put("beats", JSONArray(t.beats))
         .put("sounds", JSONArray(t.sounds.map { s ->
             JSONObject().put("id", s.id).put("uri", s.uri).put("name", s.name)
-                .put("start", s.startMs).put("length", s.durationMs)
+                .put("start", s.startMs).put("length", s.durationMs).put("from", s.fromMs)
+                .put("volume", s.volume.toDouble()).put("fadeIn", s.fadeInMs).put("fadeOut", s.fadeOutMs)
+                .put("points", JSONArray(s.points.map { JSONArray().put(it.first).put(it.second.toDouble()) }))
+        }))
+        .put("titles", JSONArray(t.titles.map { x ->
+            JSONObject().put("id", x.id).put("text", x.text).put("start", x.startMs).put("length", x.durationMs)
+                .put("x", x.x.toDouble()).put("y", x.y.toDouble()).put("size", x.size.toDouble())
+                .put("color", x.color).put("outline", x.outline.toDouble()).put("glow", x.glow.toDouble())
+                .put("shadow", x.shadow).put("spacing", x.spacing.toDouble()).put("anim", x.anim).put("font", x.font)
         }))
         .put("layers", JSONArray(t.layers.map { l ->
             JSONObject()
@@ -160,17 +170,25 @@ object Drafts {
                 .put("textColor", c.textColor).put("textFadeIn", c.textFadeIn)
                 .put("transition", c.transition).put("effect", c.effect).put("area", c.area)
                 .put("areaX", c.areaX.toDouble()).put("areaY", c.areaY.toDouble()).put("areaSize", c.areaSize.toDouble()).put("lut", c.lut).put("denoise", c.denoise).put("font", c.font)
+                .put("keys", JSONArray(c.keys.map { k ->
+                    JSONObject().put("at", k.atMs).put("zoom", k.zoom.toDouble()).put("x", k.x.toDouble())
+                        .put("y", k.y.toDouble()).put("turn", k.turn.toDouble())
+                }))
+                .put("hits", JSONArray(c.hits.map { h ->
+                    JSONObject().put("kind", h.kind).put("at", h.atMs).put("length", h.lengthMs)
+                        .put("strength", h.strength.toDouble())
+                }))
         }))
 
     private fun JSONObject.float(key: String) = getDouble(key).toFloat()
 
     private fun readLayers(array: JSONArray?): List<Layer> = List(array?.length() ?: 0) { i ->
         val l = array!!.getJSONObject(i)
-        val keys = l.getJSONArray("keys")
+        val keys = l.optJSONArray("keys") ?: JSONArray()
         Layer(
-            l.getLong("id"), l.getString("uri"), l.getBoolean("video"), l.getLong("start"),
-            l.getLong("length"), l.float("x"), l.float("y"), l.float("scale"), l.float("opacity"),
-            l.getString("mask"), l.getString("chroma"),
+            l.getLong("id"), l.getString("uri"), l.optBoolean("video"), l.getLong("start"),
+            l.getLong("length"), l.num("x"), l.num("y"), l.num("scale", 0.4), l.num("opacity", 1.0),
+            l.optString("mask", "none"), l.optString("chroma", "none"),
             List(keys.length()) {
                 val k = keys.getJSONObject(it)
                 Key(
@@ -184,37 +202,70 @@ object Drafts {
 
     private fun readSounds(array: JSONArray?): List<Sound> = List(array?.length() ?: 0) { i ->
         val s = array!!.getJSONObject(i)
-        Sound(s.getLong("id"), s.getString("uri"), s.getString("name"), s.getLong("start"), s.getLong("length"))
+        val points = s.optJSONArray("points")
+        Sound(
+            s.getLong("id"), s.getString("uri"), s.optString("name", "Sound"), s.getLong("start"), s.getLong("length"),
+            s.optLong("from"), s.optDouble("volume", 1.0).toFloat(), s.optLong("fadeIn"), s.optLong("fadeOut"),
+            List(points?.length() ?: 0) {
+                val p = points!!.getJSONArray(it)
+                p.getLong(0) to p.getDouble(1).toFloat()
+            },
+        )
     }
 
+    private fun <T> JSONArray?.objects(read: (JSONObject) -> T): List<T> =
+        List(this?.length() ?: 0) { read(this!!.getJSONObject(it)) }
+
+    private fun JSONObject.num(key: String, otherwise: Double = 0.0) = optDouble(key, otherwise).toFloat()
+
+    private fun readTitles(array: JSONArray?) = array.objects { x ->
+        Title(
+            x.getLong("id"), x.getString("text"), x.getLong("start"), x.getLong("length"),
+            x.num("x"), x.num("y"), x.num("size", 0.08), x.optString("color", "#FFFFFF"),
+            x.num("outline"), x.num("glow"), x.optBoolean("shadow"), x.num("spacing"),
+            x.optString("anim", "none"), x.optString("font", ""),
+        )
+    }
+
+    private fun readKeys(array: JSONArray?) = array.objects {
+        ClipKey(it.getLong("at"), it.num("zoom", 1.0), it.num("x"), it.num("y"), it.num("turn"))
+    }.sortedBy { it.atMs }
+
+    private fun readHits(array: JSONArray?) = array.objects {
+        Hit(it.getString("kind"), it.getLong("at"), it.optLong("length", 300), it.num("strength", 1.0))
+    }
+
+    /** Only the ids, files and lengths are required, so a project written outside the app can be short. */
     private fun fromJson(o: JSONObject): Timeline {
-        val array = o.getJSONArray("clips")
-        val clips = List(array.length()) { i ->
-            val c = array.getJSONObject(i)
+        val clips = o.getJSONArray("clips").objects { c ->
+            val source = c.getLong("source")
             Clip(
-                c.getLong("id"), c.getString("uri"), c.getLong("source"), c.getLong("start"),
-                c.getLong("end"), c.float("speed"), c.getBoolean("muted"), c.float("volume"),
-                c.getString("filter"), c.float("brightness"), c.float("contrast"),
-                c.float("saturation"), c.getInt("rotation"), c.getBoolean("flipped"),
-                c.getBoolean("fade"), c.getString("text"), c.float("cropLeft"), c.float("cropTop"),
-                c.float("cropRight"), c.float("cropBottom"), c.getBoolean("zoom"),
-                c.getBoolean("soundFade"), c.optDouble("pitch", 1.0).toFloat(),
+                c.getLong("id"), c.getString("uri"), source, c.optLong("start"),
+                c.optLong("end", source), c.num("speed", 1.0), c.optBoolean("muted"), c.num("volume", 1.0),
+                c.optString("filter", "none"), c.num("brightness"), c.num("contrast"),
+                c.num("saturation"), c.optInt("rotation"), c.optBoolean("flipped"),
+                c.optBoolean("fade"), c.optString("text"), c.num("cropLeft"), c.num("cropTop"),
+                c.num("cropRight"), c.num("cropBottom"), c.optBoolean("zoom"),
+                c.optBoolean("soundFade"), c.num("pitch", 1.0),
                 c.optJSONArray("curve")?.let { a -> List(a.length()) { a.getDouble(it).toFloat() } }.orEmpty(),
                 c.optInt("textSize", 1), c.optString("textPlace", "middle"),
                 c.optString("textColor", "white"), c.optBoolean("textFadeIn"),
                 c.optString("transition", "none"), c.optString("effect", "none"), c.optString("area", "none"),
-                c.optDouble("areaX", 0.5).toFloat(), c.optDouble("areaY", 0.5).toFloat(),
-                c.optDouble("areaSize", 0.4).toFloat(), c.optString("lut"), c.optBoolean("denoise"), c.optString("font"),
+                c.num("areaX", 0.5), c.num("areaY", 0.5), c.num("areaSize", 0.4),
+                c.optString("lut"), c.optBoolean("denoise"), c.optString("font"),
+                readKeys(c.optJSONArray("keys")), readHits(c.optJSONArray("hits")),
             )
         }
+        val layers = readLayers(o.optJSONArray("layers"))
+        val sounds = readSounds(o.optJSONArray("sounds"))
+        val titles = readTitles(o.optJSONArray("titles"))
+        val used = clips.map { it.id } + layers.map { it.id } + sounds.map { it.id } + titles.map { it.id }
         return Timeline(
-            clips, o.getLong("nextId"), o.getString("ratio"), o.getInt("resolution"),
-            o.getString("music").ifEmpty { null }, o.getInt("fps"), o.float("bitrate"),
+            clips, maxOf(o.optLong("nextId"), (used.maxOrNull() ?: 0) + 1),
+            o.optString("ratio", "original"), o.optInt("resolution"),
+            o.optString("music").ifEmpty { null }, o.optInt("fps"), o.num("bitrate"),
             o.optJSONArray("beats")?.let { a -> List(a.length()) { a.getLong(it) } }.orEmpty(),
-            readLayers(o.optJSONArray("layers")),
-            readSounds(o.optJSONArray("sounds")),
-            o.optBoolean("mainTrack"),
-            o.optString("background", "black"),
+            layers, sounds, o.optBoolean("mainTrack"), o.optString("background", "black"), titles,
         )
     }
 }

@@ -1,0 +1,74 @@
+# GlassCut project file
+
+For anyone, or any AI agent, writing an edit outside the app.
+
+A project file is a plain zip:
+
+- `project.json`: the edit.
+- `media_0`, `media_1`, ...: every video, sound, picture, LUT and font it uses, without extensions.
+
+Inside `project.json`, a file is referred to by its name in the zip (`media_0`).
+
+## Making one
+
+Write `edit.json` as below, but give **paths** to your files instead of `media_N` names, then run:
+
+    python3 tools/make_project.py edit.json project.zip
+
+On the phone: home page, the folder icon next to **Projects**, choose the zip.
+`tools/example.json` is a working example; the app's tests open it on every change.
+
+## Rules
+
+- All times are milliseconds. `id` numbers must be unique across clips, layers, sounds and titles.
+- Anything not listed as required may be left out.
+- Unknown fields are ignored without any warning, so check spellings.
+
+## Top level
+
+`ratio` ("original", "9:16", "1:1", "16:9", "4:5", "3:4", "4:3", "21:9"), `resolution` (short side in
+pixels, 0 keeps the source), `fps` (0, 24, 30, 60), `background` ("black", or "picture:FILE"),
+`beats` (list of times), and the lists `clips` (required), `sounds`, `titles`, `layers`.
+
+## clips (the main track, played in order)
+
+Required: `id`, `uri`, `source` (length of the file).
+
+- Cut: `start`, `end` (times in the source), `speed`, `curve` (speeds at evenly spaced points).
+- Sound: `muted`, `volume`, `pitch`, `soundFade`, `denoise`.
+- Picture: `filter` ("none", "mono", "invert", "warm", "cool"), `brightness`, `contrast`, `saturation`
+  (each -0.8 to 0.8), `rotation`, `flipped`, `fade`, `lut` (a .cube file),
+  `cropLeft`, `cropTop`, `cropRight`, `cropBottom` (shares of the picture).
+- `transition` into this clip: see `TRANSITIONS` in `Transitions.kt`.
+- `effect`, one whole-clip effect: see `EFFECT_NAMES` in `Timeline.kt`.
+- `keys`: keyframes, `{"at", "zoom", "x", "y", "turn"}`. `at` counts from the clip's start on the
+  timeline. `x` 1 moves the picture right by half its width, `y` 1 up by half its height.
+- `hits`: timed effects, `{"kind", "at", "length", "strength"}`; `kind` is "shake", "punch",
+  "flash", "whip" or "glitch". Each starts at full strength and dies away. Several may overlap.
+
+## sounds (each on its own, may overlap)
+
+Required: `id`, `uri`, `start` (on the timeline), `length`.
+
+`from` (where in the file to begin, e.g. the chorus), `volume` (1 is unchanged), `fadeIn`, `fadeOut`,
+`points` (volume over time: `[[ms into the sound, level], ...]`), `name`.
+
+Put the song here, not in `music` (which loops the whole file and cannot be trimmed).
+
+## titles (text on its own timing)
+
+Required: `id`, `text`, `start`, `length`.
+
+`x`, `y` (-1 to 1, 0 is the middle, y upwards), `size` (letter height as a share of the frame height),
+`color` ("#RRGGBB", or one per word separated by commas), `outline`, `glow` (shares of the letter
+height), `shadow`, `spacing`, `anim` ("none", "fade", "pop", "rise"), `font` (a font file).
+
+Word-by-word captions: one title per word, each with its own `start` and `length`.
+
+## layers (pictures and videos on top)
+
+Required: `id`, `uri` (a file, or "sticker:" followed by an emoji), `start`, `length`.
+
+`video` (true for a video), `x`, `y`, `scale` (width as a share of the frame), `opacity`, `turn`,
+`mask` ("none", "circle", "rounded"), `chroma` ("none", "green", "blue"), `blend`,
+`keys` (`{"at", "x", "y", "scale", "turn", "opacity"}`).

@@ -111,6 +111,7 @@ class EditorTest {
 
     /** The tool that has to be opened before [tag] can be seen. */
     private fun parentOf(tag: String): String? = when {
+        tag == "textFree" -> "text"
         tag.startsWith("trim") && tag != "trim" -> "trim"
         tag.startsWith("speed") && tag != "speed" || tag.startsWith("curve") || tag == "noCurve" -> "speed"
         tag.startsWith("pitch") -> "voice"
@@ -1224,6 +1225,51 @@ class EditorTest {
         assertTrue("recording too short: ${vm.timeline.durationMs}", vm.timeline.durationMs > 1500)
         ui.waitUntil(10_000) { exists("export") }
         shot("37-teleprompter-project")
+    }
+
+    @Test fun aProjectWrittenOutsideTheAppOpensAndStaysEditable() {
+        val file = File(app.cacheDir, "outside.zip")
+        instrumentation.context.assets.open("outside.zip").use { input -> file.outputStream().use { input.copyTo(it) } }
+        answerWith(file)
+        tap("importProject")
+        ui.waitUntil(20_000) { vm.timeline.clips.size == 1 }
+        assertEquals(2, vm.timeline.titles.size)
+        assertEquals(500L, vm.timeline.sounds.single().fromMs)
+        assertEquals(3, vm.timeline.clips.single().keys.size)
+        ui.waitUntil(10_000) { exists("shownTitle0") }
+        shot("38-outside-project")
+        tap("export")
+        val movie = Movie(exportTo("outside.mp4"))
+        // Left white and right black at first; after the keyframes move it right, the other way round.
+        isColour(movie.at(500, 0.25f, 0.5f), true, true, true)
+        isColour(movie.at(500, 0.75f, 0.5f), false, false, false)
+        isColour(movie.at(2200, 0.25f, 0.5f), false, false, false)
+        isColour(movie.at(2200, 0.75f, 0.5f), true, true, true)
+        fun reddish(ms: Long): Int {
+            val frame = movie.frame(ms)
+            var count = 0
+            for (x in 0 until frame.width step 2) for (y in 0 until frame.height / 2 step 2) {
+                val p = frame.getPixel(x, y)
+                if (Color.red(p) > 150 && Color.green(p) < 90 && Color.blue(p) < 90) count++
+            }
+            return count
+        }
+        assertTrue("the red title is missing: ${reddish(500)}", reddish(500) > 100)
+        assertTrue("the red title should have gone: ${reddish(1800)}", reddish(1800) < 20)
+        // Still editable: move the first title and add an effect.
+        ui.runOnUiThread {
+            vm.titleId = 2
+            vm.editTitle { it.copy(y = 0f) }
+            vm.playheadMs = 200
+            vm.addHit("punch", 1f, 300)
+        }
+        ui.waitForIdle()
+        assertEquals(0f, vm.timeline.titles.first().y)
+        assertEquals(2, vm.timeline.clips.single().hits.size)
+        tap("text")
+        tap("textFree")
+        ui.waitUntil(5000) { exists("titleText") }
+        shot("39-free-text")
     }
 
     @Test fun everyScreenIsBlackWhiteAndGrey() {

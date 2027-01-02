@@ -363,6 +363,62 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         newSound(Uri.fromFile(effectFile(getApplication(), key)).toString(), name, playheadMs, effectMs(key))
     }
 
+    val sound get() = timeline.sounds.firstOrNull { it.id == soundId }
+
+    fun editSound(change: (Sound) -> Sound) {
+        soundId?.let { id -> change(timeline.copy(sounds = timeline.sounds.map { if (it.id == id) change(it) else it })) }
+    }
+
+    /** Puts an audio file on its own track at the playhead, to be moved, trimmed and levelled. */
+    fun addSoundFile(uri: Uri) {
+        keepAccess(uri)
+        val length = durationOf(uri)
+        if (length > 0) newSound(uri.toString(), "Audio", playheadMs, length) else message = "Could not read that audio"
+    }
+
+    var titleId by mutableStateOf<Long?>(null)
+    val title get() = timeline.titles.firstOrNull { it.id == titleId }
+
+    fun addTitle(text: String) {
+        if (text.isBlank() || timeline.clips.isEmpty()) return
+        val id = timeline.nextId
+        val start = playheadMs.coerceAtMost((timeline.durationMs - 500).coerceAtLeast(0))
+        val length = minOf(2000L, timeline.durationMs - start)
+        change(timeline.copy(titles = timeline.titles + Title(id, text, start, length), nextId = id + 1))
+        titleId = id
+    }
+
+    fun editTitle(change: (Title) -> Title) {
+        titleId?.let { id -> change(timeline.copy(titles = timeline.titles.map { if (it.id == id) change(it) else it })) }
+    }
+
+    fun removeTitle() {
+        titleId?.let { id -> change(timeline.copy(titles = timeline.titles.filterNot { it.id == id })) }
+        titleId = null
+    }
+
+    /** Milliseconds from the start of the selected clip to the playhead. */
+    private fun intoClip(clip: Clip): Long =
+        (playheadMs - timeline.startOf(timeline.clips.indexOf(clip))).coerceIn(0, clip.durationMs)
+
+    /** Records a zoom and position at the playhead, replacing a key already within 100 ms. */
+    fun setKey(change: (ClipKey) -> ClipKey) {
+        val clip = selected ?: return
+        val at = intoClip(clip)
+        val key = change(clip.keyAt(at)).copy(atMs = at)
+        edit { c -> c.copy(keys = (c.keys.filter { kotlin.math.abs(it.atMs - at) >= 100 } + key).sortedBy { it.atMs }) }
+    }
+
+    fun clearKeys() = edit { it.copy(keys = emptyList()) }
+
+    fun addHit(kind: String, strength: Float, lengthMs: Long) {
+        val clip = selected ?: return
+        val hit = Hit(kind, intoClip(clip), lengthMs, strength)
+        edit { it.copy(hits = it.hits + hit) }
+    }
+
+    fun clearHits() = edit { it.copy(hits = emptyList()) }
+
     fun removeSound() {
         soundId?.let { change(timeline.removeSound(it)) }
         soundId = null
