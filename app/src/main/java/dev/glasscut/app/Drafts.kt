@@ -56,8 +56,12 @@ object Drafts {
                 }.getOrNull()
             }
 
-    /** Writes one file holding the project and every video and sound it uses. */
-    fun pack(context: Context, timeline: Timeline, out: OutputStream) {
+    /**
+     * Writes one file holding the project and every video and sound it uses. With a [password] the
+     * file is encrypted; after [expiresAt] (clock milliseconds, 0 for never) it will not open.
+     */
+    fun pack(context: Context, timeline: Timeline, out: OutputStream, password: String = "", expiresAt: Long = 0) {
+        val sink = if (password.isEmpty()) out else Lock.seal(out, password)
         val names = LinkedHashMap<String, String>()
         val used = timeline.clips.map { it.uri } + listOfNotNull(timeline.music) + timeline.sounds.map { it.uri } +
             timeline.layers.map { it.uri }.filterNot { it.startsWith("sticker:") }
@@ -70,9 +74,9 @@ object Drafts {
             layers = timeline.layers.map { it.copy(uri = names[it.uri] ?: it.uri) },
             sounds = timeline.sounds.map { it.copy(uri = names.getValue(it.uri)) },
         )
-        ZipOutputStream(out).use { zip ->
+        ZipOutputStream(sink).use { zip ->
             zip.putNextEntry(ZipEntry("project.json"))
-            zip.write(toJson(portable).toString().toByteArray())
+            zip.write(toJson(portable).put("expires", expiresAt).toString().toByteArray())
             names.forEach { (uri, name) ->
                 zip.putNextEntry(ZipEntry(name))
                 requireNotNull(context.contentResolver.openInputStream(Uri.parse(uri))).use { it.copyTo(zip) }
@@ -81,14 +85,19 @@ object Drafts {
     }
 
     /** Reads a file made by [pack] into a new draft. */
-    fun unpack(context: Context, input: InputStream): Draft {
+    fun unpack(context: Context, source: InputStream, password: String = ""): Draft {
+        val input = Lock.open(source, password)
         val id = "project_${System.currentTimeMillis()}"
         val media = File(context.filesDir, "media_$id").apply { mkdirs() }
         var json: String? = null
         ZipInputStream(input).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (entry.name == "project.json") json = zip.readBytes().decodeToString()
+                if (entry.name == "project.json") {
+                    json = zip.readBytes().decodeToString()
+                    val expires = JSONObject(json!!).optLong("expires")
+                    if (expires in 1 until System.currentTimeMillis()) throw Expired()
+                }
                 // Only the names pack() writes, so a crafted file cannot write elsewhere.
                 else if (entry.name.matches(Regex("media_\\d+"))) {
                     File(media, entry.name).outputStream().use { zip.copyTo(it) }
@@ -110,7 +119,7 @@ object Drafts {
     }
 
     private fun toJson(t: Timeline) = JSONObject()
-        .put("nextId", t.nextId).put("ratio", t.ratio).put("resolution", t.resolution)
+        .put("mainTrack", t.mainTrack).put("nextId", t.nextId).put("ratio", t.ratio).put("resolution", t.resolution)
         .put("beats", JSONArray(t.beats))
         .put("sounds", JSONArray(t.sounds.map { s ->
             JSONObject().put("id", s.id).put("uri", s.uri).put("name", s.name)
@@ -141,7 +150,7 @@ object Drafts {
                 .put("pitch", c.pitch.toDouble()).put("curve", JSONArray(c.curve.map { it.toDouble() }))
                 .put("textSize", c.textSize).put("textPlace", c.textPlace)
                 .put("textColor", c.textColor).put("textFadeIn", c.textFadeIn)
-                .put("transition", c.transition)
+                .put("transition", c.transition).put("effect", c.effect)
         }))
 
     private fun JSONObject.float(key: String) = getDouble(key).toFloat()
@@ -180,7 +189,7 @@ object Drafts {
                 c.optJSONArray("curve")?.let { a -> List(a.length()) { a.getDouble(it).toFloat() } }.orEmpty(),
                 c.optInt("textSize", 1), c.optString("textPlace", "middle"),
                 c.optString("textColor", "white"), c.optBoolean("textFadeIn"),
-                c.optString("transition", "none"),
+                c.optString("transition", "none"), c.optString("effect", "none"),
             )
         }
         return Timeline(
@@ -189,6 +198,7 @@ object Drafts {
             o.optJSONArray("beats")?.let { a -> List(a.length()) { a.getLong(it) } }.orEmpty(),
             readLayers(o.optJSONArray("layers")),
             readSounds(o.optJSONArray("sounds")),
+            o.optBoolean("mainTrack"),
         )
     }
 }

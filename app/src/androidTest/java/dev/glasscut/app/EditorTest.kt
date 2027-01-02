@@ -120,7 +120,8 @@ class EditorTest {
         tag.startsWith("ratio") -> "canvas"
         tag.startsWith("tr-") -> "cut1"
         tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
-        tag == "package" || tag == "saveTemplate" -> "project"
+        tag in listOf("package", "saveTemplate", "mainTrack", "filePassword") || tag.startsWith("expiry") -> "project"
+        tag.startsWith("fx-") -> "fx"
         tag in listOf("addMusic", "removeMusic", "beat", "autoBeats", "record", "removeSound") ||
             tag.startsWith("sfx-") -> "music"
         tag == "addLayer" || tag == "removeLayer" -> "layers"
@@ -879,6 +880,72 @@ class EditorTest {
         near(1000, lengths()[0])
         tap("home"); tap("deleteTemplate0")
         assertTrue(vm.templates.isEmpty())
+    }
+
+    @Test fun motionAndLightEffectsExport() {
+        import()
+        only(0)
+        tap("fx-flash")
+        var m = Movie(exportTo("flash.mp4"))
+        assertTrue("no flash at the start", Color.green(m.at(0)) > 180)
+        isColour(m.at(1500), true, false, false)
+        tap("fx-spin")
+        m = Movie(exportTo("spin.mp4"))
+        // Small and turning at first, so the corner is still empty; full size later.
+        isColour(m.at(0, 0.05f, 0.05f), false, false, false)
+        isColour(m.at(1500, 0.05f, 0.05f), true, false, false)
+        tap("fx-shake"); scrub(500); shot("37-shake")
+        near(3000, Movie(exportTo("shake.mp4")).durationMs, 200)
+        assertEquals("shake", vm.timeline.clips.single().effect)
+    }
+
+    @Test fun mainTrackModeKeepsLayersOnTheirMoment() {
+        import()
+        scrub(4000)
+        tap("layers"); tap("sticker-star")
+        tap("done")
+        tap("mainTrack")
+        assertTrue(vm.timeline.mainTrack)
+        tap("done")
+        tap("clip0"); tap("delete")
+        near(1000, vm.timeline.layers.single().startMs)
+        tap("undo")
+        near(4000, vm.timeline.layers.single().startMs)
+    }
+
+    @Test fun projectFileWithAPasswordAsksForIt() {
+        import()
+        tap("filePassword")
+        type("filePassword", "blue42")
+        tap("expiry7")
+        tap("package")
+        ui.waitUntil(60_000) { !vm.busy }
+        val file = requireNotNull(vm.lastPackage) { "not saved: ${vm.message}" }
+        tap("home")
+        Intents.intending(hasAction(Intent.ACTION_GET_CONTENT))
+            .respondWith(Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(file)))
+        tap("importProject")
+        ui.waitUntil(30_000) { vm.locked != null && !vm.busy }
+        type("unlockPassword", "wrong")
+        tap("unlock")
+        ui.waitUntil(30_000) { vm.message == "Wrong password" }
+        shot("38-password")
+        ui.onNodeWithTag("unlockPassword").performTextClearance()
+        type("unlockPassword", "blue42")
+        tap("unlock")
+        ui.waitUntil(30_000) { vm.timeline.clips.size == 2 }
+    }
+
+    @Test fun keyColourCanBeAnyHue() {
+        import()
+        only(0)
+        scrub(0)
+        tap("layers")
+        addLayerFrom("green.png")
+        slide("keyHue", 120f)
+        isColour(Movie(exportTo("key-green.mp4")).at(1000), true, false, false)
+        slide("keyHue", 240f)
+        isColour(Movie(exportTo("key-blue.mp4")).at(1000), false, true, false)
     }
 
     @Test fun transitionsShowInPreviewAndExport() {

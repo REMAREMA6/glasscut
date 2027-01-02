@@ -190,6 +190,15 @@ fun LayerPanel(vm: EditorViewModel) {
                 Choice("chroma-$key", label, layer.chroma == key) { vm.editLayer { it.copy(chroma = key) } }
             }
         }
+        val hue = layer.chroma.split(":").takeIf { it.size == 3 }
+        val at = hue?.get(1)?.toFloat() ?: 0f
+        val reach = hue?.get(2)?.toFloat() ?: 30f
+        Setting("keyHue", "Key colour", at, 0f..359f) { v ->
+            vm.editLayer { it.copy(chroma = "hue:${v.toInt()}:${reach.toInt()}") }
+        }
+        if (hue != null) Setting("keyReach", "Strength", reach, 5f..90f) { v ->
+            vm.editLayer { it.copy(chroma = "hue:${at.toInt()}:${v.toInt()}") }
+        }
         Choices {
             Choice("keyframe", "Keyframe here (${layer.keys.size})") { vm.editLayer { it.toggleKey(now) } }
             Choice("startHere", "Start here") { vm.editLayer { it.copy(startMs = now) } }
