@@ -9,6 +9,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 75
+    # Two emulators, each running half the tests.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
+    env:
+      SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -74,18 +81,26 @@ jobs:
         run: |
           d=$(find evidence -type d -name shots | head -1)
           [ -n "$d" ] || exit 0
-          cp -r "$d" /tmp/shots && cd /tmp/shots && git init -q -b ci-shots && git add . &&
+          cp -r "$d" /tmp/shots && cd /tmp/shots && git init -q -b ci-shots-$SHARD && git add . &&
           git -c user.name="${{ github.repository_owner }}" -c user.email="${{ github.repository_owner }}@users.noreply.github.com" commit -qm "Screenshots of the last test run" &&
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-shots-$SHARD
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: evidence, path: evidence, if-no-files-found: warn }
+        with: { name: "evidence-${{ matrix.shard }}", path: evidence, if-no-files-found: warn }
       - uses: actions/upload-artifact@v4
+        if: matrix.shard == 0
         with: { name: glasscut-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+  # Only once both halves have passed.
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: glasscut-apk }
       - name: Publish the tested APK
-        if: github.ref == 'refs/heads/main'
-        env: { GH_TOKEN: "${{ github.token }}" }
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk glasscut.apk
+          cp app-debug.apk glasscut.apk
           gh release create "build-${{ github.run_number }}" glasscut.apk \
             --title "Build ${{ github.run_number }}" --notes "Passed the emulator tests."
