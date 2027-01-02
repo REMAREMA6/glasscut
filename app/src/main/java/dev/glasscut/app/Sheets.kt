@@ -222,6 +222,10 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 listOf(0, 25, 50, 100, 200).forEach { v ->
                     Chip("volume$v", "$v%", clip.volume == v / 100f) { vm.edit { it.copy(volume = v / 100f) } }
                 }
+                listOf(0, 50, 100).forEach { v -> Chip("clipPoint$v", "Key $v%", false) { vm.clipPoint(v / 100f) } }
+                if (clip.volumePoints.isNotEmpty()) {
+                    Chip("clipPointsClear", "Clear keys", false) { vm.edit { it.copy(volumePoints = emptyList()) } }
+                }
             }
             "fade" -> Panel {
                 Chip("pictureFade", "Picture fade", clip.fade) { vm.edit { it.copy(fade = !it.fade) } }
@@ -345,7 +349,25 @@ private fun AudioExtras(vm: EditorViewModel) {
         vm.timeline.sounds.forEachIndexed { i, s ->
             Chip("pickSound$i", "${s.name} ${i + 1}", vm.soundId == s.id) { vm.soundId = s.id }
         }
-        if (vm.sound != null) Chip("removeSound", "Delete sound", false) { vm.removeSound() }
+        if (vm.sound != null) {
+            Chip("splitSound", "Split at playhead", false) { vm.splitSound() }
+            Chip("removeSound", "Delete sound", false) { vm.removeSound() }
+        }
+    }
+    vm.sound?.let {
+        Panel {
+            listOf(0, 25, 50, 100).forEach { v -> Chip("soundPoint$v", "Key $v%", false) { vm.soundPoint(v / 100f) } }
+            if (it.points.isNotEmpty()) Chip("soundPointsClear", "Clear keys", false) { vm.editSound { s -> s.copy(points = emptyList()) } }
+        }
+    }
+    val music = vm.timeline
+    if (vm.sound == null && music.music != null) {
+        Column(Modifier.heightIn(max = 150.dp).testTag("panelScroll").verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            Adjust("musicVolume", "Music volume", music.musicVolume, 0f..2f) { v -> vm.editMusic { it.copy(musicVolume = v) } }
+            Adjust("musicFrom", "Music from", music.musicFromMs.toFloat(), 0f..180_000f) { v -> vm.editMusic { it.copy(musicFromMs = v.toLong()) } }
+            Adjust("musicIn", "Fade in", music.musicFadeInMs.toFloat(), 0f..3000f) { v -> vm.editMusic { it.copy(musicFadeInMs = v.toLong()) } }
+            Adjust("musicOut", "Fade out", music.musicFadeOutMs.toFloat(), 0f..3000f) { v -> vm.editMusic { it.copy(musicFadeOutMs = v.toLong()) } }
+        }
     }
     vm.sound?.let { s ->
         Column(Modifier.heightIn(max = 150.dp).testTag("panelScroll").verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {

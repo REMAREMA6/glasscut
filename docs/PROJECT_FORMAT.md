@@ -74,6 +74,12 @@ Required: `id`, `uri` (a file, or "sticker:" followed by an emoji), `start`, `le
 `mask` ("none", "circle", "rounded"), `chroma` ("none", "green", "blue"), `blend`,
 `keys` (`{"at", "x", "y", "scale", "turn", "opacity"}`).
 
+## Music and volume
+
+- `music` repeats to the end of the video. `musicVolume` (0 to 2, default 1), `musicFrom` (where in the
+  file it starts, milliseconds), `musicFadeIn` and `musicFadeOut` (milliseconds) shape it.
+- A clip's own sound takes `volumePoints`: `[[milliseconds into the clip, level], ...]`.
+
 ## Getting the edit back
 
 In the editor: the **...** menu, **Save changes only**. The zip in Downloads holds no videos:

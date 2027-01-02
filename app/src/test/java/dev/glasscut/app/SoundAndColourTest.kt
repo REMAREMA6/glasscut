@@ -39,4 +39,21 @@ class SoundAndColourTest {
         assertTrue("hiss kept $hiss", hiss < 0.4)
         assertTrue("tone kept $tone", tone > 0.8)
     }
+
+    @Test fun splittingASoundKeepsWhatWasHeard() {
+        val whole = Timeline().addSound("a", "Song", 1000, 4000).let { t ->
+            t.copy(sounds = t.sounds.map { it.copy(fromMs = 500, fadeOutMs = 200, points = listOf(0L to 1f, 4000L to 0f)) })
+        }
+        val cut = whole.splitSound(whole.sounds[0].id, 2000)
+        val (first, second) = cut.sounds
+        assertEquals(1000L, first.durationMs)
+        assertEquals(2000L, second.startMs)
+        assertEquals(3000L, second.durationMs)
+        assertEquals(1500L, second.fromMs)
+        assertEquals(0L, first.fadeOutMs)
+        assertEquals(200L, second.fadeOutMs)
+        assertEquals(0.875f, first.levelAt(500), 0.001f)
+        assertEquals(0.5f, second.levelAt(1000), 0.001f)
+        assertEquals(whole, whole.splitSound(whole.sounds[0].id, 900))
+    }
 }

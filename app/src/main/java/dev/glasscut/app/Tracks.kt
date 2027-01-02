@@ -1,5 +1,11 @@
 package dev.glasscut.app
 
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -126,6 +132,7 @@ fun Tracks(
                             .wide((dpPerMs * sound.durationMs).dp.coerceAtLeast(24.dp)).height(TRACK).padding(top = 16.dp)
                             .clip(RoundedCornerShape(4.dp))
                             .background(if (vm.soundId == sound.id) Color(0xFFDDDDDD) else Color(0xFF8A8A8A))
+                            .dragToMove(sound.id, pxPerMs) { vm.moveSound(sound.id, it) }
                             .clickable { vm.soundId = sound.id; open("music") }.testTag("sound$i"),
                         contentAlignment = Alignment.CenterStart,
                     ) { Text(sound.name, Modifier.padding(horizontal = 4.dp), color = Color.Black, fontSize = 10.sp, maxLines = 1) }
@@ -140,7 +147,7 @@ fun Tracks(
             }
             Box(Modifier.fillMaxWidth().height(TRACK)) {
                 Lead("text", Icons.Filled.TextFields, "Text", TRACK) { open("text") }
-                if (timeline.clips.none { it.text.isNotBlank() }) Empty("Tap to add subtitle") { open("text") }
+                if (timeline.clips.none { it.text.isNotBlank() } && timeline.titles.isEmpty()) Empty("Tap to add subtitle") { open("text") }
                 timeline.clips.forEachIndexed { i, clip ->
                     if (clip.text.isNotBlank()) Box(
                         Modifier.offset(x = start + (dpPerMs * timeline.startOf(i)).dp)
@@ -148,6 +155,18 @@ fun Tracks(
                             .background(Color(0xFF6A6A6A)).clickable { vm.select(clip.id); onSelect(); open("text") },
                         contentAlignment = Alignment.CenterStart,
                     ) { Text(clip.text, Modifier.padding(horizontal = 8.dp), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+                // Texts with their own timing, drawn in the lower half so captions stay readable.
+                timeline.titles.forEachIndexed { i, title ->
+                    Box(
+                        Modifier.offset(x = start + (dpPerMs * title.startMs).dp)
+                            .wide((dpPerMs * title.durationMs).dp.coerceAtLeast(24.dp)).height(TRACK).padding(top = 16.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (vm.titleId == title.id) Color(0xFFDDDDDD) else Color(0xFF8A8A8A))
+                            .dragToMove(title.id, pxPerMs) { vm.moveTitle(title.id, it) }
+                            .clickable { vm.titleId = title.id; open("text") }.testTag("titleBar$i"),
+                        contentAlignment = Alignment.CenterStart,
+                    ) { Text(title.text, Modifier.padding(horizontal = 4.dp), color = Color.Black, fontSize = 10.sp, maxLines = 1) }
                 }
             }
             Box(Modifier.fillMaxWidth().height(layerHeight)) {
@@ -309,5 +328,19 @@ private fun ClipTile(
                 .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
             fontSize = 10.sp,
         )
+    }
+}
+
+/** Slides a block along its track; the new place is kept, as one undo step, when the finger lifts. */
+@Composable
+private fun Modifier.dragToMove(id: Long, pxPerMs: Float, move: (Long) -> Unit): Modifier {
+    var by by remember(id) { mutableStateOf(0f) }
+    val done by rememberUpdatedState(move)
+    val scale by rememberUpdatedState(pxPerMs)
+    return offset { IntOffset(by.toInt(), 0) }.pointerInput(id) {
+        detectHorizontalDragGestures(
+            onDragEnd = { done((by / scale).toLong()); by = 0f },
+            onDragCancel = { by = 0f },
+        ) { change, amount -> change.consume(); by += amount }
     }
 }

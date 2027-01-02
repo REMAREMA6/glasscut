@@ -80,9 +80,13 @@ fun export(
     onDone: (Result<Uri>) -> Unit,
 ) {
     val heard = timeline.sounds.filter { it.startMs < timeline.durationMs }
-    if (heard.isEmpty()) return render(context, timeline, emptyList(), keep, onDone)
+    val music = timeline.musicSound()
+    if (heard.isEmpty() && music == null) return render(context, timeline, emptyList(), keep, onDone)
     thread {
-        val placed = runCatching { heard.mapNotNull { placedSound(context, it, timeline.durationMs) } }
+        val placed = runCatching {
+            heard.mapNotNull { placedSound(context, it, timeline.durationMs) } +
+                listOfNotNull(music?.let { placedSound(context, it, timeline.durationMs, repeat = true) })
+        }
         Handler(Looper.getMainLooper()).post {
             placed.fold({ render(context, timeline, it, keep, onDone) }, { onDone(Result.failure(it)) })
         }
@@ -118,6 +122,7 @@ private fun render(
             val level = if (clip.muted) 0f else clip.volume
             if (level != 1f) audio += gain(level)
             if (clip.soundFade) audio += SoundFade(clip.durationMs, offset)
+            if (clip.volumePoints.isNotEmpty() && !clip.muted) audio += VolumePoints(clip.volumePoints, offset)
             video += clip.lookEffects()
             if (clip.area != "none") video += Area(clip)
             if (clip.zoom) video += Zoom(clip.durationMs, offset)
@@ -182,7 +187,7 @@ private fun render(
         }
     }
     val sequences = mutableListOf(EditedMediaItemSequence(items))
-    timeline.music?.let {
+    timeline.music?.takeIf { timeline.musicSound() == null }?.let {
         val song = EditedMediaItem.Builder(MediaItem.fromUri(it)).setRemoveVideo(true).build()
         sequences += EditedMediaItemSequence(listOf(song), true)
     }

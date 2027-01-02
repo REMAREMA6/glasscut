@@ -54,6 +54,8 @@ data class Clip(
     val hits: List<Hit> = emptyList(),
     /** How long [transition] lasts. */
     val transitionMs: Long = TRANSITION_MS,
+    /** Volume of the clip's own sound over time, as (milliseconds into the clip, level). */
+    val volumePoints: List<Pair<Long, Float>> = emptyList(),
 ) {
     /** Stretches of the source that each play at one speed. */
     fun segments(): List<Segment> {
@@ -139,18 +141,7 @@ data class Sound(
         var level = volume
         if (fadeInMs > 0) level *= (localMs.toFloat() / fadeInMs).coerceIn(0f, 1f)
         if (fadeOutMs > 0) level *= ((durationMs - localMs).toFloat() / fadeOutMs).coerceIn(0f, 1f)
-        if (points.isNotEmpty()) {
-            val next = points.indexOfFirst { it.first > localMs }
-            level *= when {
-                next == 0 -> points.first().second
-                next < 0 -> points.last().second
-                else -> {
-                    val (a, from) = points[next - 1]
-                    val (b, to) = points[next]
-                    from + (to - from) * (localMs - a) / (b - a)
-                }
-            }
-        }
+        level *= pointLevel(points, localMs)
         return level
     }
 }
@@ -178,7 +169,39 @@ data class Timeline(
     /** What fills the canvas around a picture of another shape; see [BACKGROUNDS]. */
     val background: String = "black",
     val titles: List<Title> = emptyList(),
+    /** How the music is played; it repeats from the start of the file once it runs out. */
+    val musicVolume: Float = 1f,
+    val musicFromMs: Long = 0,
+    val musicFadeInMs: Long = 0,
+    val musicFadeOutMs: Long = 0,
 ) {
+    /** The music as a sound over the whole video, or null when it plays untouched. */
+    fun musicSound(): Sound? {
+        val uri = music ?: return null
+        if (musicVolume == 1f && musicFromMs == 0L && musicFadeInMs == 0L && musicFadeOutMs == 0L) return null
+        return Sound(0, uri, "Music", 0, durationMs, musicFromMs, musicVolume, musicFadeInMs, musicFadeOutMs)
+    }
+
+    /** Cuts a sound in two at [atMs] on the timeline; both halves keep what was heard. */
+    fun splitSound(id: Long, atMs: Long): Timeline {
+        val sound = sounds.firstOrNull { it.id == id } ?: return this
+        val cut = atMs - sound.startMs
+        if (cut < 100 || sound.durationMs - cut < 100) return this
+        // The volume at the cut becomes a point of both halves, so a ramp across it is unchanged.
+        val points = sound.points
+        val here = if (points.isEmpty()) null else Sound(0, "", "", 0, sound.durationMs, points = points).levelAt(cut)
+        val first = sound.copy(
+            durationMs = cut, fadeOutMs = 0,
+            points = if (here == null) points else points.filter { it.first < cut } + (cut to here),
+        )
+        val second = sound.copy(
+            id = nextId, startMs = atMs, fromMs = sound.fromMs + cut, durationMs = sound.durationMs - cut, fadeInMs = 0,
+            points = if (here == null) points
+            else listOf(0L to here) + points.filter { it.first > cut }.map { it.first - cut to it.second },
+        )
+        return copy(sounds = sounds.flatMap { if (it.id == id) listOf(first, second) else listOf(it) }, nextId = nextId + 1)
+    }
+
     fun addSound(uri: String, name: String, startMs: Long, lengthMs: Long): Timeline =
         copy(sounds = sounds + Sound(nextId, uri, name, startMs, lengthMs), nextId = nextId + 1)
 
@@ -534,4 +557,15 @@ data class History(
 
     fun redo() = if (future.isEmpty()) this
     else History(future.first(), past + present, future.drop(1))
+}
+
+/** The level at [ms] between volume points; the first and last hold outside them. 1 with no points. */
+fun pointLevel(points: List<Pair<Long, Float>>, ms: Long): Float {
+    if (points.isEmpty()) return 1f
+    val next = points.indexOfFirst { it.first > ms }
+    if (next == 0) return points.first().second
+    if (next < 0) return points.last().second
+    val (a, from) = points[next - 1]
+    val (b, to) = points[next]
+    return from + (to - from) * (ms - a) / (b - a)
 }
