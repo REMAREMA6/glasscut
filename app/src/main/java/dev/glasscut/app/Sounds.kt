@@ -65,7 +65,10 @@ fun effectFile(context: Context, key: String): File {
  * The sound as a file lasting [totalMs], silent until it starts, so it lines up in the mix.
  * Slow for long recordings: call off the main thread.
  */
-fun placedSound(context: Context, sound: Sound, totalMs: Long, repeat: Boolean = false): Uri? {
+fun placedSound(
+    context: Context, sound: Sound, totalMs: Long, repeat: Boolean = false, speech: List<LongRange> = emptyList(),
+): Uri? {
+    var tone: Tone? = null
     var out = ShortArray(0)
     var at = 0
     var rate = 0
@@ -89,8 +92,11 @@ fun placedSound(context: Context, sound: Sound, totalMs: Long, repeat: Boolean =
             val sample = samples.get()
             if (skip > 0) skip--
             else if (at < minOf(end, out.size)) {
-                val level = sound.levelAt((at - start).toLong() / channels * 1000 / rate)
-                out[at++] = (sample * level).toInt().coerceIn(-32768, 32767).toShort()
+                val into = (at - start).toLong() / channels * 1000 / rate
+                var level = sound.levelAt(into)
+                if (sound.duck < 1f) level *= duckLevel(speech, sound.startMs + into, sound.duck)
+                val shaped = (tone ?: Tone(sound.eq, rate, channels).also { tone = it }).run(sample)
+                out[at++] = (shaped * level).toInt().coerceIn(-32768, 32767).toShort()
             }
         }
     }

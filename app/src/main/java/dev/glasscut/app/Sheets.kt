@@ -40,6 +40,8 @@ fun Toolbar(vm: EditorViewModel, open: (String) -> Unit) {
     val clip = vm.selected
     Row(Modifier.fillMaxWidth().glass(12).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Tool("filter", "Filter", Icons.Filled.FilterVintage) { open("filter") }
+        Tool("look", "Colour", Icons.Filled.Tune) { open("look") }
+        Tool("mask", "Mask", Icons.Filled.Gesture) { open("mask") }
         Tool("trim", "Trim", Icons.Filled.Code) { open("trim") }
         Tool("fx", "FX", Icons.Filled.AutoAwesome) { open("fx") }
         Tool("area", "Mosaic", Icons.Filled.BlurOn) { open("area") }
@@ -83,7 +85,7 @@ private fun Tool(tag: String, label: String, icon: ImageVector, onClick: () -> U
 private val TITLES = mapOf(
     "filter" to "Filter", "trim" to "Trim", "speed" to "Speed", "volume" to "Volume", "fade" to "Fade",
     "crop" to "Crop", "voice" to "Voice Effect", "text" to "Text", "music" to "Audio", "layers" to "Insert",
-    "canvas" to "Video Settings", "fx" to "FX", "area" to "Mosaic and magnifier", "transition" to "Transition", "export" to "Export", "project" to "Project",
+    "canvas" to "Video Settings", "look" to "Colour and texture", "mask" to "Mask", "fx" to "FX", "area" to "Mosaic and magnifier", "transition" to "Transition", "export" to "Export", "project" to "Project",
 )
 
 /** VN's pull-up panel: a title, a tick to close, and the controls. */
@@ -166,6 +168,8 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 ) { Text("Export") }
             }
             "music" -> AudioExtras(vm)
+            "look" -> LookPanel(vm)
+            "mask" -> MaskPanel(vm)
         }
         when (name) {
             "music" -> Panel {
@@ -202,13 +206,14 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 }
                 Column(Modifier.heightIn(max = 170.dp).testTag("panelScroll").verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
                     Text("Curve", fontSize = 12.sp)
+                    CurvePad(vm)
                     val points = clip.curve.ifEmpty { List(5) { clip.speed } }
                     points.forEachIndexed { i, value ->
                         Adjust("curve$i", "Point ${i + 1}", value, 0.25f..4f) { v ->
                             vm.edit { it.copy(curve = points.toMutableList().apply { set(i, v) }) }
                         }
                     }
-                    TextButton({ vm.edit { it.copy(curve = emptyList()) } }, Modifier.testTag("noCurve")) { Text("Remove curve") }
+                    TextButton({ vm.edit { it.copy(curve = emptyList(), curvePoints = emptyList()) } }, Modifier.testTag("noCurve")) { Text("Remove curve") }
                 }
             }
             "voice" -> Panel {
@@ -216,7 +221,7 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                     Chip("pitch$pitch", label, clip.pitch == pitch) { vm.edit { it.copy(pitch = pitch) } }
                 }
             }
-            "volume" -> Panel {
+            "volume" -> Column(Modifier.heightIn(max = 200.dp).testTag("volumeScroll").verticalScroll(rememberScrollState())) { Panel {
                 Chip("mute", if (clip.muted) "Unmute" else "Mute", clip.muted) { vm.toggleMute() }
                 Chip("denoise", "Noise reduction", clip.denoise) { vm.edit { it.copy(denoise = !it.denoise) } }
                 listOf(0, 25, 50, 100, 200).forEach { v ->
@@ -226,6 +231,9 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 if (clip.volumePoints.isNotEmpty()) {
                     Chip("clipPointsClear", "Clear keys", false) { vm.edit { it.copy(volumePoints = emptyList()) } }
                 }
+                Chip("clipVoice", "This is speech", clip.voice) { vm.edit { it.copy(voice = !it.voice) } }
+            }
+                Column(Modifier.padding(horizontal = 12.dp)) { ToneControls("clipTone", clip.eq) { eq -> vm.edit { it.copy(eq = eq) } } }
             }
             "fade" -> Panel {
                 Chip("pictureFade", "Picture fade", clip.fade) { vm.edit { it.copy(fade = !it.fade) } }
@@ -271,7 +279,7 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     var words by remember(clip.id, clip.text) { mutableStateOf(clip.text) }
                     val focus = LocalFocusManager.current
-                    OutlinedTextField(words, { words = it }, Modifier.weight(1f).testTag("words"), singleLine = true)
+                    OutlinedTextField(words, { words = it }, Modifier.weight(1f).testTag("words"), maxLines = 4)
                     TextButton({ focus.clearFocus(); vm.edit { it.copy(text = words) } }, Modifier.testTag("setText")) { Text("Apply") }
                 }
                 val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
@@ -360,6 +368,7 @@ private fun AudioExtras(vm: EditorViewModel) {
             if (it.points.isNotEmpty()) Chip("soundPointsClear", "Clear keys", false) { vm.editSound { s -> s.copy(points = emptyList()) } }
         }
     }
+    LibraryPanel(vm)
     val music = vm.timeline
     if (vm.sound == null && music.music != null) {
         Column(Modifier.heightIn(max = 150.dp).testTag("panelScroll").verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -380,6 +389,12 @@ private fun AudioExtras(vm: EditorViewModel) {
             Adjust("soundLength", "Length", s.durationMs.toFloat(), 100f..maxOf(s.durationMs.toFloat(), total)) { v ->
                 vm.editSound { it.copy(durationMs = v.toLong()) }
             }
+            Panel {
+                Chip("soundVoice", "This is speech", s.voice) { vm.editSound { it.copy(voice = !it.voice) } }
+                Chip("soundDuck", "Duck under speech", s.duck < 1f) { vm.editSound { it.copy(duck = if (it.duck < 1f) 1f else 0.25f) } }
+            }
+            if (s.duck < 1f) Adjust("soundDuckLevel", "Ducked to", s.duck, 0f..0.9f) { v -> vm.editSound { it.copy(duck = v) } }
+            ToneControls("soundTone", s.eq) { eq -> vm.editSound { it.copy(eq = eq) } }
             Adjust("soundVolume", "Volume", s.volume, 0f..2f) { v -> vm.editSound { it.copy(volume = v) } }
             Adjust("soundIn", "Fade in", s.fadeInMs.toFloat(), 0f..3000f) { v -> vm.editSound { it.copy(fadeInMs = v.toLong()) } }
             Adjust("soundOut", "Fade out", s.fadeOutMs.toFloat(), 0f..3000f) { v -> vm.editSound { it.copy(fadeOutMs = v.toLong()) } }
@@ -388,19 +403,19 @@ private fun AudioExtras(vm: EditorViewModel) {
 }
 
 @Composable
-private fun Panel(content: @Composable RowScope.() -> Unit) = Row(
+fun Panel(content: @Composable RowScope.() -> Unit) = Row(
     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
     Arrangement.spacedBy(6.dp),
     content = content,
 )
 
 @Composable
-private fun Chip(tag: String, label: String, selected: Boolean, onClick: () -> Unit) =
+fun Chip(tag: String, label: String, selected: Boolean, onClick: () -> Unit) =
     FilterChip(selected, onClick, { Text(label) }, Modifier.testTag(tag))
 
 /** A -1..1 slider that applies when the finger lifts, so one drag is one undo step. */
 @Composable
-private fun Adjust(
+fun Adjust(
     tag: String,
     label: String,
     value: Float,
@@ -449,6 +464,10 @@ private fun MotionControls(vm: EditorViewModel) {
             Adjust("keyX", "Across", now.x, -1f..1f) { v -> vm.setKey { it.copy(x = v) } }
             Adjust("keyY", "Up", now.y, -1f..1f) { v -> vm.setKey { it.copy(y = v) } }
             Adjust("keyTurn", "Turn", now.turn, -180f..180f) { v -> vm.setKey { it.copy(turn = v) } }
+            Adjust("keyCropLeft", "Cut left", now.cropLeft, 0f..0.45f) { v -> vm.setKey { it.copy(cropLeft = v) } }
+            Adjust("keyCropRight", "Cut right", now.cropRight, 0f..0.45f) { v -> vm.setKey { it.copy(cropRight = v) } }
+            Adjust("keyCropTop", "Cut top", now.cropTop, 0f..0.45f) { v -> vm.setKey { it.copy(cropTop = v) } }
+            Adjust("keyCropBottom", "Cut bottom", now.cropBottom, 0f..0.45f) { v -> vm.setKey { it.copy(cropBottom = v) } }
         }
     }
 }
@@ -461,7 +480,7 @@ fun TitlePanel(vm: EditorViewModel) {
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 typed, { typed = it }, Modifier.weight(1f).testTag("titleText"),
-                label = { Text("New text at the playhead") }, maxLines = 2,
+                label = { Text("New text at the playhead") }, maxLines = 5,
             )
             TextButton({ vm.addTitle(typed); typed = "" }, Modifier.testTag("titleAdd")) { Text("Add") }
         }

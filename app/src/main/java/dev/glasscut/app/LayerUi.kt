@@ -132,37 +132,6 @@ private fun BlendPreview(timeline: Timeline, layer: Layer, playheadMs: Long, wid
     }
 }
 
-/** One row per layer under the main track, drawn to time. */
-@Composable
-fun LayerTracks(vm: EditorViewModel, onPick: () -> Unit) {
-    val total = vm.timeline.durationMs.coerceAtLeast(1).toFloat()
-    Column(Modifier.heightIn(max = 66.dp).verticalScroll(rememberScrollState())) {
-        vm.timeline.layers.forEachIndexed { i, layer ->
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 2.dp)) {
-                val chosen = vm.layerId == layer.id
-                Box(
-                    Modifier
-                        .offset(x = maxWidth * (layer.startMs / total))
-                        .width((maxWidth * (layer.durationMs / total)).coerceAtLeast(40.dp))
-                        .height(20.dp)
-                        .background(Color(if (chosen) 0x88FFFFFF else 0x33FFFFFF), RoundedCornerShape(6.dp))
-                        .border(1.dp, Color.Gray, RoundedCornerShape(6.dp))
-                        .clickable { vm.layerId = layer.id; onPick() }
-                        .testTag("layer$i"),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    val name = when {
-                        layer.uri.startsWith("sticker:") -> layer.uri.removePrefix("sticker:")
-                        layer.isVideo -> "Video"
-                        else -> "Photo"
-                    }
-                    Text(name, Modifier.padding(horizontal = 4.dp), fontSize = 10.sp)
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun Choices(content: @Composable RowScope.() -> Unit) = Row(
     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),

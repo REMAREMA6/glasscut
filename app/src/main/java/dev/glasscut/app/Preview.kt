@@ -120,13 +120,21 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
         ) {
             // The picture under the playhead, for the parts the player cannot draw itself.
             val moment = clip?.sourceAt(playheadMs - timeline.startOf(timeline.indexAt(playheadMs)))?.let { it / 200 * 200 }
-            val needed = clip != null && (clip.area != "none" || clip.lut.isNotEmpty() || timeline.background == "blur")
-            val still by produceState<Bitmap?>(null, clip, moment, needed) {
+            // Looks, masks and adjustment layers are drawn by the export's own shader on a still.
+            val shades = if (clip == null) emptyList() else buildList {
+                val local = (playheadMs - timeline.startOf(timeline.indexAt(playheadMs))) / 200 * 200
+                add(clip.shadeAt(local))
+                timeline.adjustments.filter { it.visibleAt(playheadMs) }.sortedBy { it.track }.forEach {
+                    add(Shade(it.look, it.mask, playheadMs - it.startMs, seed = 0.5f))
+                }
+            }.filterNot { it.isPlain }
+            val needed = clip != null && (clip.area != "none" || clip.lut.isNotEmpty() || timeline.background == "blur" || shades.isNotEmpty())
+            val still by produceState<Bitmap?>(null, clip, moment, needed, shades) {
                 value = if (!needed) null else withContext(Dispatchers.IO) {
                     val (w, h) = sizes[clip!!.uri] ?: (16 to 9)
                     val wide = 360
                     val tall = (wide / aspect(clip)).toInt().coerceAtLeast(2)
-                    frameAt(context, clip, moment!!, wide, tall)
+                    shadePicture(frameAt(context, clip, moment!!, wide, tall), shades)
                 }
             }
             val shown = still
@@ -190,7 +198,7 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                         },
                     )
                     // The player cannot grade with a colour table, so a graded still covers it.
-                    if (clip != null && clip.lut.isNotEmpty() && shown != null) {
+                    if (clip != null && (clip.lut.isNotEmpty() || shades.isNotEmpty()) && shown != null) {
                         Image(
                             shown.asImageBitmap(), null, Modifier.fillMaxSize().testTag("graded"),
                             contentScale = ContentScale.FillBounds,

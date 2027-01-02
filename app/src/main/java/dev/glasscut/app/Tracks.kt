@@ -78,7 +78,15 @@ fun Tracks(
     // Capped so a long video at full zoom still fits in one layout.
     val dpPerMs = (SECOND * zoom / 1000f).coerceAtMost(60_000f / total)
     val pxPerMs = with(density) { dpPerMs.dp.toPx() }
-    val layerHeight = (22 * timeline.layers.size).dp.coerceIn(TRACK, 66.dp)
+    val layerRows = lanes(timeline.layers.map { Span(it.id, it.startMs, it.durationMs, it.track) })
+    val soundRows = lanes(timeline.sounds.map { Span(it.id, it.startMs, it.durationMs, it.track) })
+    val textRows = lanes(timeline.titles.map { Span(it.id, it.startMs, it.durationMs, it.track) })
+    val adjustRows = lanes(timeline.adjustments.map { Span(it.id, it.startMs, it.durationMs, it.track) })
+    fun count(rows: Map<Long, Int>) = (rows.values.maxOrNull() ?: -1) + 1
+    val soundHeight = stackHeight(count(soundRows), TRACK)
+    val textHeight = stackHeight(count(textRows), TRACK)
+    val layerHeight = stackHeight(count(layerRows), TRACK)
+    val adjustHeight = if (timeline.adjustments.isEmpty()) 0.dp else ROW * count(adjustRows).coerceAtMost(2) + GAP
     val currentPx by rememberUpdatedState(pxPerMs)
     val currentSeek by rememberUpdatedState(seek)
     val currentZoom by rememberUpdatedState(onZoom)
@@ -86,7 +94,7 @@ fun Tracks(
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
-            .height(TRACK * 2 + layerHeight + MAIN + 24.dp + 16.dp + GAP * 5)
+            .height(soundHeight + textHeight + layerHeight + adjustHeight + MAIN + 24.dp + 16.dp + GAP * 5)
             .clipToBounds()
             // Slide to move through the video, pinch to zoom.
             .pointerInput(Unit) {
@@ -119,23 +127,31 @@ fun Tracks(
         ) { Text(text, Modifier.padding(start = 12.dp), color = Color(0xFF8A8A8A), fontSize = 12.sp) }
 
         Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
-            Box(Modifier.fillMaxWidth().height(TRACK)) {
+            Box(Modifier.fillMaxWidth().height(soundHeight)) {
                 Lead("music", Icons.Filled.MusicNote, "Music", TRACK) { open("music") }
                 if (timeline.music == null && timeline.sounds.isEmpty()) Empty("Tap to add music") { open("music") }
-                if (timeline.music != null) Box(
-                    Modifier.offset(x = start).wide(length).height(TRACK).clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF555555)).clickable { open("music") }.testTag("musicBar"),
-                ) { Text("Music", Modifier.padding(start = 8.dp, top = 2.dp), fontSize = 11.sp) }
-                timeline.sounds.forEachIndexed { i, sound ->
+                timeline.music?.let { music ->
                     Box(
-                        Modifier.offset(x = start + (dpPerMs * sound.startMs).dp)
-                            .wide((dpPerMs * sound.durationMs).dp.coerceAtLeast(24.dp)).height(TRACK).padding(top = 16.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (vm.soundId == sound.id) Color(0xFFDDDDDD) else Color(0xFF8A8A8A))
-                            .dragToMove(sound.id, pxPerMs) { vm.moveSound(sound.id, it) }
-                            .clickable { vm.soundId = sound.id; open("music") }.testTag("sound$i"),
-                        contentAlignment = Alignment.CenterStart,
-                    ) { Text(sound.name, Modifier.padding(horizontal = 4.dp), color = Color.Black, fontSize = 10.sp, maxLines = 1) }
+                        Modifier.offset(x = start).wide(length).height(TRACK).clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF555555)).clickable { open("music") }.testTag("musicBar"),
+                    ) {
+                        Waveform(music, timeline.musicFromMs, timeline.musicFromMs + total, Modifier.matchParentSize(), Color(0xFF999999))
+                        Text("Music", Modifier.padding(start = 8.dp, top = 2.dp), fontSize = 11.sp)
+                    }
+                }
+                Stack(count(soundRows), soundHeight) {
+                    timeline.sounds.forEachIndexed { i, sound ->
+                        key(sound.id) {
+                            Block(
+                                sound.id, "sound$i", sound.name, sound.startMs, sound.durationMs, vm.soundId == sound.id,
+                                dpPerMs, pxPerMs, start, 16.dp + ROW * (soundRows[sound.id] ?: 0), ROW - 1.dp,
+                                onMove = { vm.soundId = sound.id; vm.moveItem(sound.id, it, sound.durationMs) },
+                                onTrim = { from, len -> vm.trimItem(sound.id, from, len, sound.startMs) },
+                                onClick = { vm.soundId = sound.id; open("music") },
+                                wave = sound.uri to sound.fromMs,
+                            )
+                        }
+                    }
                 }
                 if (timeline.beats.isNotEmpty()) {
                     Canvas(Modifier.offset(x = start).wide(length).height(TRACK).testTag("beats")) {
@@ -145,7 +161,7 @@ fun Tracks(
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(TRACK)) {
+            Box(Modifier.fillMaxWidth().height(textHeight)) {
                 Lead("text", Icons.Filled.TextFields, "Text", TRACK) { open("text") }
                 if (timeline.clips.none { it.text.isNotBlank() } && timeline.titles.isEmpty()) Empty("Tap to add subtitle") { open("text") }
                 timeline.clips.forEachIndexed { i, clip ->
@@ -157,22 +173,54 @@ fun Tracks(
                     ) { Text(clip.text, Modifier.padding(horizontal = 8.dp), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 // Texts with their own timing, drawn in the lower half so captions stay readable.
-                timeline.titles.forEachIndexed { i, title ->
-                    Box(
-                        Modifier.offset(x = start + (dpPerMs * title.startMs).dp)
-                            .wide((dpPerMs * title.durationMs).dp.coerceAtLeast(24.dp)).height(TRACK).padding(top = 16.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (vm.titleId == title.id) Color(0xFFDDDDDD) else Color(0xFF8A8A8A))
-                            .dragToMove(title.id, pxPerMs) { vm.moveTitle(title.id, it) }
-                            .clickable { vm.titleId = title.id; open("text") }.testTag("titleBar$i"),
-                        contentAlignment = Alignment.CenterStart,
-                    ) { Text(title.text, Modifier.padding(horizontal = 4.dp), color = Color.Black, fontSize = 10.sp, maxLines = 1) }
+                Stack(count(textRows), textHeight) {
+                    timeline.titles.forEachIndexed { i, title ->
+                        key(title.id) {
+                            Block(
+                                title.id, "titleBar$i", title.text, title.startMs, title.durationMs, vm.titleId == title.id,
+                                dpPerMs, pxPerMs, start, 16.dp + ROW * (textRows[title.id] ?: 0), ROW - 1.dp,
+                                onMove = { vm.titleId = title.id; vm.moveItem(title.id, it, title.durationMs) },
+                                onTrim = { from, len -> vm.trimItem(title.id, from, len, title.startMs) },
+                                onClick = { vm.titleId = title.id; open("text") },
+                            )
+                        }
+                    }
                 }
             }
             Box(Modifier.fillMaxWidth().height(layerHeight)) {
                 Lead("layers", Icons.Filled.Collections, "Sticker or overlay", TRACK) { open("layers") }
                 if (timeline.layers.isEmpty()) Empty("Tap to add sticker / Overlay") { open("layers") }
-                else Box(Modifier.offset(x = start).wide(length)) { LayerTracks(vm) { open("layers") } }
+                else Stack(count(layerRows), layerHeight) {
+                    timeline.layers.forEachIndexed { i, layer ->
+                        key(layer.id) {
+                            val name = when {
+                                layer.uri.startsWith("sticker:") -> layer.uri.removePrefix("sticker:")
+                                layer.isVideo -> "Video"
+                                else -> "Photo"
+                            }
+                            Block(
+                                layer.id, "layer$i", name, layer.startMs, layer.durationMs, vm.layerId == layer.id,
+                                dpPerMs, pxPerMs, start, 2.dp + ROW * (layerRows[layer.id] ?: 0), ROW - 1.dp,
+                                onMove = { vm.layerId = layer.id; vm.moveItem(layer.id, it, layer.durationMs) },
+                                onTrim = { from, len -> vm.trimItem(layer.id, from, len, layer.startMs) },
+                                onClick = { vm.layerId = layer.id; open("layers") },
+                            )
+                        }
+                    }
+                }
+            }
+            if (timeline.adjustments.isNotEmpty()) Box(Modifier.fillMaxWidth().height(adjustHeight - GAP)) {
+                timeline.adjustments.forEachIndexed { i, a ->
+                    key(a.id) {
+                        Block(
+                            a.id, "adjustBar$i", "Adjustment", a.startMs, a.durationMs, vm.adjustmentId == a.id,
+                            dpPerMs, pxPerMs, start, ROW * (adjustRows[a.id] ?: 0).coerceAtMost(1), ROW - 1.dp,
+                            onMove = { vm.adjustmentId = a.id; vm.moveItem(a.id, it, a.durationMs) },
+                            onTrim = { from, len -> vm.trimItem(a.id, from, len, a.startMs) },
+                            onClick = { vm.adjustmentId = a.id; open("look") },
+                        )
+                    }
+                }
             }
             Box(Modifier.fillMaxWidth().height(MAIN)) {
                 Box(
@@ -321,26 +369,16 @@ private fun ClipTile(
                 contentAlignment = Alignment.Center,
             ) { Text(if (left) "\u2039" else "\u203A", color = Color.Black) }
         }
+        if (!clip.muted) Waveform(
+            clip.uri, clip.startMs, clip.endMs,
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().height(10.dp), Color(0x88FFFFFF),
+        )
         if (width >= 48.dp) Text(
             "${"%.2f".format(clip.durationMs / 1000f)}s" +
-                if (clip.curve.isNotEmpty()) " curve" else if (clip.speed != 1f) " ${clip.speed}x" else "",
+                if (clip.curve.isNotEmpty() || clip.curvePoints.isNotEmpty()) " curve" else if (clip.speed != 1f) " ${clip.speed}x" else "",
             Modifier.align(Alignment.BottomStart).padding(start = if (selected) 18.dp else 4.dp, bottom = 3.dp)
                 .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp),
             fontSize = 10.sp,
         )
-    }
-}
-
-/** Slides a block along its track; the new place is kept, as one undo step, when the finger lifts. */
-@Composable
-private fun Modifier.dragToMove(id: Long, pxPerMs: Float, move: (Long) -> Unit): Modifier {
-    var by by remember(id) { mutableStateOf(0f) }
-    val done by rememberUpdatedState(move)
-    val scale by rememberUpdatedState(pxPerMs)
-    return offset { IntOffset(by.toInt(), 0) }.pointerInput(id) {
-        detectHorizontalDragGestures(
-            onDragEnd = { done((by / scale).toLong()); by = 0f },
-            onDragCancel = { by = 0f },
-        ) { change, amount -> change.consume(); by += amount }
     }
 }

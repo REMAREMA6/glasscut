@@ -468,13 +468,86 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         edit { c -> c.copy(volumePoints = (c.volumePoints.filter { it.first != at } + (at to level)).sortedBy { it.first }) }
     }
 
-    fun moveSound(id: Long, byMs: Long) = change(timeline.copy(sounds = timeline.sounds.map {
-        if (it.id == id) it.copy(startMs = (it.startMs + byMs).coerceIn(0, timeline.durationMs)) else it
-    }))
+    /** Moves a sound, text, overlay or adjustment, sticking to nearby beats and edges. */
+    fun moveItem(id: Long, toMs: Long, lengthMs: Long) {
+        val start = snapMove(toMs, lengthMs, timeline.snapPoints(playheadMs, id))
+        change(timeline.retime(id, start.coerceIn(0, timeline.durationMs), lengthMs))
+    }
 
-    fun moveTitle(id: Long, byMs: Long) = change(timeline.copy(titles = timeline.titles.map {
-        if (it.id == id) it.copy(startMs = (it.startMs + byMs).coerceIn(0, timeline.durationMs)) else it
-    }))
+    /** Trims one, with the edge being pulled sticking the same way. */
+    fun trimItem(id: Long, startMs: Long, lengthMs: Long, oldStartMs: Long) {
+        val points = timeline.snapPoints(playheadMs, id)
+        val start = if (startMs != oldStartMs) snap(startMs, points) else startMs
+        val end = if (startMs != oldStartMs) startMs + lengthMs else snap(startMs + lengthMs, points)
+        change(timeline.retime(id, start, end - start))
+    }
+
+    var adjustmentId by mutableStateOf<Long?>(null)
+    val adjustment get() = timeline.adjustments.firstOrNull { it.id == adjustmentId }
+
+    fun addAdjustment() {
+        if (timeline.clips.isEmpty()) return
+        val id = timeline.nextId
+        val start = playheadMs.coerceAtMost((timeline.durationMs - 500).coerceAtLeast(0))
+        change(timeline.addAdjustment(start, minOf(3000L, timeline.durationMs - start)))
+        adjustmentId = id
+    }
+
+    fun removeAdjustment() {
+        change(timeline.copy(adjustments = timeline.adjustments.filterNot { it.id == adjustmentId }))
+        adjustmentId = null
+    }
+
+    private fun editAdjustment(change: (Adjustment) -> Adjustment) = change(
+        timeline.copy(adjustments = timeline.adjustments.map { if (it.id == adjustmentId) change(it) else it }),
+    )
+
+    /** Changes the look of the chosen adjustment layer, or else of the selected clip. */
+    fun editLook(change: (Look) -> Look) {
+        if (adjustment != null) editAdjustment { it.copy(look = change(it.look)) } else edit { it.copy(look = change(it.look)) }
+    }
+
+    var presets by mutableStateOf(Presets.all(app)); private set
+
+    fun savePreset(name: String) {
+        val look = adjustment?.look ?: selected?.look ?: return
+        if (name.isBlank()) return
+        Presets.save(getApplication(), name.trim(), look)
+        presets = Presets.all(getApplication())
+    }
+
+    /** Milliseconds into whatever the mask belongs to. */
+    fun maskTime(): Long {
+        adjustment?.let { return (playheadMs - it.startMs).coerceIn(0, it.durationMs) }
+        return selected?.let { intoClip(it) } ?: 0
+    }
+
+    private fun setMask(make: (Mask?) -> Mask?) {
+        if (adjustment != null) editAdjustment { it.copy(mask = make(it.mask)) } else edit { it.copy(mask = make(it.mask)) }
+    }
+
+    fun drawMask(points: List<Pair<Float, Float>>) = setMask { (it ?: Mask()).copy(points = points, keys = emptyList()) }
+    fun editMask(change: (Mask) -> Mask) = setMask { it?.let(change) }
+    fun removeMask() = setMask { null }
+
+    var library by mutableStateOf(Library.list(app)); private set
+
+    fun addToLibrary(uri: Uri) {
+        val app = getApplication<Application>()
+        val added = runCatching { Library.add(app, nameOf(uri), app.contentResolver.openInputStream(uri)!!) }
+        library = Library.list(app)
+        message = if (added.isSuccess) "Added to your sounds" else "Could not read that sound"
+    }
+
+    fun keepSound() {
+        val s = sound ?: return
+        val uri = Uri.parse(s.uri)
+        val ending = uri.lastPathSegment.orEmpty().substringAfterLast('.', "m4a")
+        val app = getApplication<Application>()
+        val added = runCatching { Library.add(app, "${s.name} ${s.id}.$ending", app.contentResolver.openInputStream(uri)!!) }
+        library = Library.list(app)
+        message = if (added.isSuccess) "Added to your sounds" else "Could not keep that sound"
+    }
 
     fun removeSound() {
         soundId?.let { change(timeline.removeSound(it)) }
@@ -573,7 +646,20 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var lastPackage: Uri? = null; private set
 
     fun moveTo(id: Long, index: Int) = change(timeline.moveTo(id, index))
-    fun drag(id: Long, startBy: Long, endBy: Long) = change(timeline.drag(id, startBy, endBy))
+    fun drag(id: Long, startBy: Long, endBy: Long) {
+        var end = endBy
+        val i = timeline.clips.indexOfFirst { it.id == id }
+        // A clip's right edge sticks to beats and to other items' edges.
+        if (i >= 0 && endBy != 0L) {
+            val clip = timeline.clips[i]
+            val old = timeline.startOf(i) + clip.durationMs
+            val wanted = old + (endBy / clip.speed).toLong()
+            val stops = timeline.beats + timeline.sounds.flatMap { listOf(it.startMs, it.startMs + it.durationMs) }
+            val stuck = snap(wanted, stops)
+            if (stuck != wanted) end = ((stuck - old) * clip.speed).toLong()
+        }
+        change(timeline.drag(id, startBy, end))
+    }
 
     fun cover() {
         if (timeline.clips.isEmpty() || busy || exporting) return
