@@ -115,7 +115,8 @@ fun Tracks(
         Column(verticalArrangement = Arrangement.spacedBy(GAP)) {
             Box(Modifier.fillMaxWidth().height(TRACK)) {
                 Lead("music", Icons.Filled.MusicNote, "Music", TRACK) { open("music") }
-                if (timeline.music == null) Empty("Tap to add music") { open("music") } else Box(
+                if (timeline.music == null && timeline.sounds.isEmpty()) Empty("Tap to add music") { open("music") }
+                if (timeline.music != null) Box(
                     Modifier.offset(x = start).wide(length).height(TRACK).clip(RoundedCornerShape(6.dp))
                         .background(Color(0xFF555555)).clickable { open("music") }.testTag("musicBar"),
                 ) { Text("Music", Modifier.padding(start = 8.dp, top = 2.dp), fontSize = 11.sp) }

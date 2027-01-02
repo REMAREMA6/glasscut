@@ -124,7 +124,7 @@ class EditorTest {
         tag.startsWith("ratio") -> "canvas"
         tag.startsWith("tr-") -> "cut1"
         tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
-        tag in listOf("package", "saveTemplate", "mainTrack", "filePassword") || tag.startsWith("expiry") -> "project"
+        tag in listOf("package", "sendBack", "saveTemplate", "mainTrack", "filePassword") || tag.startsWith("expiry") -> "project"
         tag.startsWith("fx-") -> "fx"
         tag.startsWith("area") && tag != "area" -> "area"
         tag.startsWith("bg-") -> "canvas"
@@ -1332,7 +1332,7 @@ class EditorTest {
             "box.mp4", "song.m4a",
         )
         tap("export")
-        val file = exportTo("styled.mp4")
+        val file = exportTo("title-styles.mp4")
         val movie = Movie(file)
         val red = { r: Int, g: Int, b: Int -> r > 150 && g < 100 && b < 100 }
         val green = { r: Int, g: Int, b: Int -> g > 150 && r < 100 && b < 100 }
