@@ -1134,6 +1134,8 @@ class EditorTest {
         tap("text")
         type("words", "GlassCut gg")
         tap("setText")
+        shot("45a-caption-typed")
+        assertEquals("GlassCut gg", vm.timeline.clips.single().text)
         val plain = Movie(exportTo("plain-font.mp4")).frame(1000)
         tap("font-0")
         assertTrue(vm.timeline.clips.single().font.isNotEmpty())
@@ -1209,7 +1211,9 @@ class EditorTest {
         ui.waitUntil(10_000) { exists("capturePicture") }
         greys("frame-capture")
         tap("captureBack")
-        val two = ClipData.newRawUri("p", Uri.fromFile(plain)).apply { addItem(ClipData.Item(Uri.fromFile(plain))) }
+        // The picker drops repeats, so the second picture is its own file.
+        val other = File(app.cacheDir, "plain2.png").also { plain.copyTo(it, overwrite = true) }
+        val two = ClipData.newRawUri("p", Uri.fromFile(plain)).apply { addItem(ClipData.Item(Uri.fromFile(other))) }
         Intents.intending(anyIntent()).respondWith(
             Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().apply { clipData = two })
         )
