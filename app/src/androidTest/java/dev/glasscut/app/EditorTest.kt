@@ -131,7 +131,7 @@ class EditorTest {
             tag.startsWith("sfx-") -> "music"
         tag == "addLayer" || tag == "removeLayer" -> "layers"
         tag.startsWith("sticker-") || tag.startsWith("mask-") || tag.startsWith("chroma-") -> "layers"
-        tag in listOf("keyframe", "startHere", "endHere") -> "layers"
+        tag in listOf("keyframe", "startHere", "endHere", "asset-import") || tag.startsWith("mysticker-") -> "layers"
         else -> null
     }
 
