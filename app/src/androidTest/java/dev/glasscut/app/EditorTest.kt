@@ -122,7 +122,7 @@ class EditorTest {
         tag == "exportGo" || tag.startsWith("size") || tag.startsWith("fps") || tag.startsWith("rate") -> "export"
         tag in listOf("package", "saveTemplate", "mainTrack", "filePassword") || tag.startsWith("expiry") -> "project"
         tag.startsWith("fx-") -> "fx"
-        tag.startsWith("area") -> "area"
+        tag.startsWith("area") && tag != "area" -> "area"
         tag.startsWith("bg-") -> "canvas"
         tag.startsWith("lut-") -> "filter"
         tag == "denoise" -> "volume"
@@ -1237,10 +1237,26 @@ class EditorTest {
         val stickers = ui.onNodeWithTag("sticker-star").fetchSemanticsNode().boundsInWindow
         greys("layers", stickers.top.toInt()..stickers.bottom.toInt())
         tap("done")
+        tap("area")
+        assertTrue(exists("area-mosaic"))
+        tap("area-blur")
+        greys("mosaic")
+        tap("done")
+        // The controls of one layer, using a grey picture.
+        answerWith(plain)
+        tap("layers")
+        tap("addLayer")
+        ui.waitUntil(10_000) { vm.timeline.layers.size == 1 }
+        val row = ui.onNodeWithTag("sticker-star").fetchSemanticsNode().boundsInWindow
+        greys("layer-controls", row.top.toInt()..row.bottom.toInt())
+        tap("done")
         scrub(1500)
         tap("split")
         tap("cut1")
         greys("transition")
+        tap("home")
+        assertTrue(exists("draft0"))
+        greys("home-with-project")
     }
 
     @Test fun transitionsShowInPreviewAndExport() {
