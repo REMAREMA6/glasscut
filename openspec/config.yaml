@@ -1,0 +1,8 @@
+schema: spec-driven
+skillsScope: project
+context: |
+  GlassCut is the owner's open-source, VN-style video editor for Android, in black and white glass.
+  Entries in tasks.md are OUTCOMES (what must be true). The developer breaks them into tasks and does not rewrite them.
+  No AI features inside the app. No templates or music from VN.
+  Done means proven on a real run (exported picture and sound), not written.
+  Commits must not name an AI as author or co-author. Do not over-engineer.
