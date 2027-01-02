@@ -43,7 +43,10 @@ jobs:
             -filter_complex "[0:v][1:v]concat=n=2:v=1:a=0[v]" -map "[v]" -map 2:a \
             -c:v libx264 -pix_fmt yuv420p -g 15 -c:a aac $A/twotone.mp4
       - name: Unit tests and APK
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+        shell: bash
+        run: |
+          mkdir -p evidence
+          gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee evidence/unit.log
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
