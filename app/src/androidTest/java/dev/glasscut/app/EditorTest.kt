@@ -2144,6 +2144,8 @@ class EditorTest {
         closeSoftKeyboard()
         press("titleAdd")
         assertEquals(long, vm.timeline.titles.single().text)
+        assertTrue(titleBitmap(vm.timeline.titles.single(), 720, 1280).width <= 1280)
+        assertTrue(titleBitmap(Title(1, "m".repeat(400), 0, 1000), 720, 405).width <= 405)
     }
 
     @Test fun rule17_projectFile() {

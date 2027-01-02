@@ -186,8 +186,12 @@ private class FontSpan(private val face: Typeface) : MetricAffectingSpan() {
     override fun updateMeasureState(paint: TextPaint) { paint.typeface = face }
 }
 
-fun textEffect(clip: Clip, outputHeight: Int, offsetMs: Long): Effect {
-    val text = clip.text
+fun textEffect(clip: Clip, outputHeight: Int, outputWidth: Int, offsetMs: Long): Effect {
+    val paint = TextPaint().apply {
+        textSize = (outputHeight * textScale(clip.textSize)).toInt().toFloat()
+        readFont(clip.font)?.let { typeface = it }
+    }
+    val text = wrapText(clip.text, outputWidth * 0.92f) { paint.measureText(it) }.joinToString("\n")
     val styled = SpannableString(text)
     val flags = Spanned.SPAN_INCLUSIVE_EXCLUSIVE
     styled.setSpan(ForegroundColorSpan(textColour(clip.textColor)), 0, text.length, flags)

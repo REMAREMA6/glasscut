@@ -194,9 +194,9 @@ private fun render(
                 it.startMs < at + segment.durationMs && it.startMs + it.durationMs > at
             }
             if (titles.isNotEmpty()) {
-                video += OverlayEffect(ImmutableList.copyOf(titles.map<Title, TextureOverlay> { TitleOverlay(it, at, height) }))
+                video += OverlayEffect(ImmutableList.copyOf(titles.map<Title, TextureOverlay> { TitleOverlay(it, at, height, width) }))
             }
-            if (clip.text.isNotBlank()) video += textEffect(clip, height, offset)
+            if (clip.text.isNotBlank()) video += textEffect(clip, height, width, offset)
             if (clip.fade) video += Fade(clip.durationMs, offset)
             offset += segment.durationMs
             val part = clip.copy(startMs = segment.startMs, endMs = segment.endMs)
