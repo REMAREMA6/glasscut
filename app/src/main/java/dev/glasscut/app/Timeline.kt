@@ -49,6 +49,9 @@ data class Clip(
     val denoise: Boolean = false,
     /** An imported font file for the caption, or empty. */
     val font: String = "",
+    /** Keyframed position, zoom and turn, and timed effects; times count from the clip's start. */
+    val keys: List<ClipKey> = emptyList(),
+    val hits: List<Hit> = emptyList(),
 ) {
     /** Stretches of the source that each play at one speed. */
     fun segments(): List<Segment> {
@@ -116,7 +119,39 @@ fun curveAt(points: List<Float>, at: Float): Float {
 }
 
 /** A sound effect or voice recording, starting [startMs] into the timeline. */
-data class Sound(val id: Long, val uri: String, val name: String, val startMs: Long, val durationMs: Long)
+data class Sound(
+    val id: Long,
+    val uri: String,
+    val name: String,
+    val startMs: Long,
+    val durationMs: Long,
+    /** Where in the file it starts playing. */
+    val fromMs: Long = 0,
+    val volume: Float = 1f,
+    val fadeInMs: Long = 0,
+    val fadeOutMs: Long = 0,
+    /** Volume over time as (milliseconds into the sound, level), multiplied with [volume]. */
+    val points: List<Pair<Long, Float>> = emptyList(),
+) {
+    fun levelAt(localMs: Long): Float {
+        var level = volume
+        if (fadeInMs > 0) level *= (localMs.toFloat() / fadeInMs).coerceIn(0f, 1f)
+        if (fadeOutMs > 0) level *= ((durationMs - localMs).toFloat() / fadeOutMs).coerceIn(0f, 1f)
+        if (points.isNotEmpty()) {
+            val next = points.indexOfFirst { it.first > localMs }
+            level *= when {
+                next == 0 -> points.first().second
+                next < 0 -> points.last().second
+                else -> {
+                    val (a, from) = points[next - 1]
+                    val (b, to) = points[next]
+                    from + (to - from) * (localMs - a) / (b - a)
+                }
+            }
+        }
+        return level
+    }
+}
 
 /** Immutable edit model, so undo and redo are just a list of past timelines. */
 data class Timeline(
@@ -140,6 +175,7 @@ data class Timeline(
     val mainTrack: Boolean = false,
     /** What fills the canvas around a picture of another shape; see [BACKGROUNDS]. */
     val background: String = "black",
+    val titles: List<Title> = emptyList(),
 ) {
     fun addSound(uri: String, name: String, startMs: Long, lengthMs: Long): Timeline =
         copy(sounds = sounds + Sound(nextId, uri, name, startMs, lengthMs), nextId = nextId + 1)
@@ -395,6 +431,7 @@ fun followClips(old: Timeline, next: Timeline): Timeline {
     return next.copy(
         layers = next.layers.mapNotNull { l -> moved(l.startMs)?.let { l.copy(startMs = it) } },
         sounds = next.sounds.mapNotNull { s -> moved(s.startMs)?.let { s.copy(startMs = it) } },
+        titles = next.titles.mapNotNull { t -> moved(t.startMs)?.let { t.copy(startMs = it) } },
     )
 }
 

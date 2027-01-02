@@ -152,7 +152,15 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
             val wholeW = picture.first / (1f - cutLeft - cutRight)
             val wholeH = picture.second / (1f - cutTop - cutBottom)
             val index = timeline.indexAt(playheadMs)
-            val motion = if (clip == null) Motion() else motionAt(clip.effect, playheadMs - timeline.startOf(index))
+            val motion = if (clip == null) Motion() else {
+                val local = playheadMs - timeline.startOf(index)
+                val own = motionAt(clip.effect, local)
+                val set = clip.movedAt(local)
+                Motion(
+                    own.dx + set.dx, own.dy + set.dy, own.scale * set.scale, own.turn + set.turn,
+                    maxOf(own.white, set.white),
+                )
+            }
             val zoom = if (clip?.zoom == true) zoomAt(playheadMs - timeline.startOf(index), clip.durationMs) else 1f
             Box(Modifier.requiredSize(picture.first, picture.second).clipToBounds(), contentAlignment = Alignment.Center) {
                 Box(
@@ -203,6 +211,7 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
             }
             TransitionPreview(timeline, playheadMs, canvas.first, canvas.second)
             LayerPreview(timeline, playheadMs, canvas.first, canvas.second)
+            TitlePreview(timeline, playheadMs, canvas.first, canvas.second)
             val dark = timeline.fadeAt(playheadMs)
             if (dark > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dark)))
             if (clip != null && clip.text.isNotBlank()) {
@@ -218,5 +227,25 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                 )
             }
         }
+    }
+}
+
+/** The same text pictures the export draws, placed the same way. */
+@Composable
+private fun TitlePreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
+    val density = LocalDensity.current
+    val tall = with(density) { height.toPx() }.toInt().coerceAtLeast(2)
+    timeline.titles.forEachIndexed { i, title ->
+        if (!title.visibleAt(playheadMs)) return@forEachIndexed
+        val picture = remember(title, tall) { titleBitmap(title, tall) }
+        val (alpha, scale, rise) = title.lookAt(playheadMs)
+        val (w, h) = with(density) { picture.width.toDp() to picture.height.toDp() }
+        Image(
+            picture.asImageBitmap(), null,
+            Modifier.offset(x = width * (title.x / 2f), y = height * (-(title.y + rise) / 2f))
+                .requiredSize(w, h)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .alpha(alpha).testTag("shownTitle$i"),
+        )
     }
 }

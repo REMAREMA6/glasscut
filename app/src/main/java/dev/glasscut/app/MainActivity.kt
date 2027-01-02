@@ -258,9 +258,15 @@ private fun Editor(vm: EditorViewModel, pick: () -> Unit) {
                 try {
                     one.setMediaItem(MediaItem.fromUri(sound.uri))
                     one.prepare()
-                    if (from > sound.startMs) one.seekTo(from - sound.startMs) else delay(sound.startMs - from)
+                    var into = (from - sound.startMs).coerceAtLeast(0)
+                    one.seekTo(sound.fromMs + into)
+                    if (from < sound.startMs) delay(sound.startMs - from)
                     one.play()
-                    delay(sound.durationMs)
+                    while (into < sound.durationMs) {
+                        one.volume = sound.levelAt(into).coerceIn(0f, 1f)
+                        delay(33)
+                        into += 33
+                    }
                 } finally {
                     one.release()
                 }

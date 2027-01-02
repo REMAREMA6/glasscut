@@ -70,16 +70,26 @@ fun placedSound(context: Context, sound: Sound, totalMs: Long): Uri? {
     var at = 0
     var rate = 0
     var channels = 0
+    var start = 0
+    var skip = 0
+    var end = 0
     val found = decodeSound(context, sound.uri) { samples, r, c, _ ->
         if (out.isEmpty()) {
             rate = r
             channels = c
             out = ShortArray((totalMs * r / 1000).toInt() * c)
             at = (sound.startMs * r / 1000).toInt() * c
+            start = at
+            skip = (sound.fromMs * r / 1000).toInt() * c
+            end = at + (sound.durationMs * r / 1000).toInt() * c
         }
         while (samples.hasRemaining()) {
             val sample = samples.get()
-            if (at < out.size) out[at++] = sample
+            if (skip > 0) skip--
+            else if (at < minOf(end, out.size)) {
+                val level = sound.levelAt((at - start).toLong() / channels * 1000 / rate)
+                out[at++] = (sample * level).toInt().coerceIn(-32768, 32767).toShort()
+            }
         }
     }
     if (!found || out.isEmpty()) return null

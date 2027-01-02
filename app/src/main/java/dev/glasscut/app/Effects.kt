@@ -182,3 +182,30 @@ fun textEffect(clip: Clip, outputHeight: Int, offsetMs: Long): Effect {
     }
     return OverlayEffect(ImmutableList.of(overlay))
 }
+
+/** Keyframes and timed effects of a clip. Use a new instance for every segment. */
+class ClipMove(private val clip: Clip, private val aspect: Float, private val offsetMs: Long = 0) : MatrixTransformation {
+    private var firstUs = Long.MAX_VALUE
+
+    override fun getMatrix(presentationTimeUs: Long): Matrix {
+        firstUs = minOf(firstUs, presentationTimeUs)
+        val m = clip.movedAt(offsetMs + (presentationTimeUs - firstUs) / 1000)
+        return Matrix().apply {
+            setScale(m.scale * aspect, m.scale)
+            postRotate(-m.turn)
+            postScale(1f / aspect, 1f)
+            postTranslate(2f * m.dx, -2f * m.dy)
+        }
+    }
+}
+
+class HitFlash(private val clip: Clip, private val offsetMs: Long = 0) : RgbMatrix {
+    private var firstUs = Long.MAX_VALUE
+
+    override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
+        firstUs = minOf(firstUs, presentationTimeUs)
+        val white = clip.movedAt(offsetMs + (presentationTimeUs - firstUs) / 1000).white
+        val keep = 1f - white
+        return floatArrayOf(keep, 0f, 0f, 0f, 0f, keep, 0f, 0f, 0f, 0f, keep, 0f, white, white, white, 1f)
+    }
+}

@@ -122,6 +122,10 @@ private fun render(
             if (clip.area != "none") video += Area(clip)
             if (clip.zoom) video += Zoom(clip.durationMs, offset)
             if (clip.effect in listOf("flash", "strobe", "bloom")) video += Flash(clip.effect, offset)
+            if (clip.hits.any { it.kind == "flash" }) video += HitFlash(clip, offset)
+            if (clip.keys.isNotEmpty() || clip.hits.isNotEmpty()) {
+                video += ClipMove(clip, width.toFloat() / height, offset)
+            }
             if (clip.effect !in listOf("none", "flash", "strobe")) {
                 video += Move(clip.effect, width.toFloat() / height, offset)
             }
@@ -164,6 +168,12 @@ private fun render(
                 }
             }
             flush()
+            val titles = timeline.titles.filter {
+                it.startMs < at + segment.durationMs && it.startMs + it.durationMs > at
+            }
+            if (titles.isNotEmpty()) {
+                video += OverlayEffect(ImmutableList.copyOf(titles.map<Title, TextureOverlay> { TitleOverlay(it, at, height) }))
+            }
             if (clip.text.isNotBlank()) video += textEffect(clip, height, offset)
             if (clip.fade) video += Fade(clip.durationMs, offset)
             offset += segment.durationMs

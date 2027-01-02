@@ -134,10 +134,13 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 }
             }
             "project" -> ProjectPanel(vm, close)
-            "fx" -> Panel {
-                EFFECT_NAMES.forEach { (key, label) ->
-                    Chip("fx-$key", label, vm.selected?.effect == key) { vm.edit { it.copy(effect = key) } }
+            "fx" -> {
+                Panel {
+                    EFFECT_NAMES.forEach { (key, label) ->
+                        Chip("fx-$key", label, vm.selected?.effect == key) { vm.edit { it.copy(effect = key) } }
+                    }
                 }
+                MotionControls(vm)
             }
             "export" -> {
                 Panel {
@@ -248,6 +251,12 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 Adjust("cropBottom", "Bottom", clip.cropBottom, 0f..0.45f) { v -> vm.edit { it.copy(cropBottom = v) } }
             }
             "text" -> Column {
+                var free by remember { mutableStateOf(false) }
+                Panel {
+                    Chip("textCaption", "Clip caption", !free) { free = false }
+                    Chip("textFree", "Free text", free) { free = true }
+                }
+                if (free) TitlePanel(vm) else {
                 Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     var words by remember(clip.id, clip.text) { mutableStateOf(clip.text) }
                     val focus = LocalFocusManager.current
@@ -276,6 +285,7 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                         Chip("color-$key", label, clip.textColor == key) { vm.edit { it.copy(textColor = key) } }
                     }
                     Chip("textFadeIn", "Fade in", clip.textFadeIn) { vm.edit { it.copy(textFadeIn = !it.textFadeIn) } }
+                }
                 }
             }
         }
@@ -320,7 +330,30 @@ private fun AudioExtras(vm: EditorViewModel) {
             } else ask.launch(Manifest.permission.RECORD_AUDIO)
         }
         EFFECTS.forEach { (key, label) -> Chip("sfx-$key", label, false) { vm.addEffect(key) } }
-        if (vm.timeline.sounds.any { it.id == vm.soundId }) Chip("removeSound", "Delete sound", false) { vm.removeSound() }
+        val file = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) {
+            if (it != null) vm.addSoundFile(it)
+        }
+        Chip("addSound", "Add audio track", false) { file.launch("audio/*") }
+        vm.timeline.sounds.forEachIndexed { i, s ->
+            Chip("pickSound$i", "${s.name} ${i + 1}", vm.soundId == s.id) { vm.soundId = s.id }
+        }
+        if (vm.sound != null) Chip("removeSound", "Delete sound", false) { vm.removeSound() }
+    }
+    vm.sound?.let { s ->
+        Column(Modifier.heightIn(max = 150.dp).testTag("panelScroll").verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            val total = vm.timeline.durationMs.toFloat()
+            Adjust("soundAt", "Starts", s.startMs.toFloat(), 0f..total) { v -> vm.editSound { it.copy(startMs = v.toLong()) } }
+            // Where in the file to begin, such as the chorus.
+            Adjust("soundFrom", "From", s.fromMs.toFloat(), 0f..(s.fromMs + s.durationMs).toFloat()) { v ->
+                vm.editSound { it.copy(fromMs = v.toLong(), durationMs = (it.fromMs + it.durationMs - v.toLong()).coerceAtLeast(100)) }
+            }
+            Adjust("soundLength", "Length", s.durationMs.toFloat(), 100f..maxOf(s.durationMs.toFloat(), total)) { v ->
+                vm.editSound { it.copy(durationMs = v.toLong()) }
+            }
+            Adjust("soundVolume", "Volume", s.volume, 0f..2f) { v -> vm.editSound { it.copy(volume = v) } }
+            Adjust("soundIn", "Fade in", s.fadeInMs.toFloat(), 0f..3000f) { v -> vm.editSound { it.copy(fadeInMs = v.toLong()) } }
+            Adjust("soundOut", "Fade out", s.fadeOutMs.toFloat(), 0f..3000f) { v -> vm.editSound { it.copy(fadeOutMs = v.toLong()) } }
+        }
     }
 }
 
@@ -359,3 +392,74 @@ private fun Adjust(
     }
 }
 
+
+/** Timed effects and keyframes, both placed at the playhead. */
+@Composable
+private fun MotionControls(vm: EditorViewModel) {
+    val clip = vm.selected ?: return
+    var strength by remember { mutableStateOf(1f) }
+    var length by remember { mutableStateOf(300f) }
+    Column(Modifier.heightIn(max = 170.dp).testTag("panelScroll").verticalScroll(rememberScrollState())) {
+        Text("At the playhead", Modifier.padding(horizontal = 12.dp), fontSize = 12.sp)
+        Panel {
+            HITS.forEach { (key, label) -> Chip("hit-$key", label, false) { vm.addHit(key, strength, length.toLong()) } }
+            if (clip.hits.isNotEmpty()) Chip("clearHits", "Remove ${clip.hits.size}", false) { vm.clearHits() }
+        }
+        Column(Modifier.padding(horizontal = 12.dp)) {
+            Adjust("hitStrength", "Strength", strength, 0.2f..2f) { strength = it }
+            Adjust("hitLength", "Length", length, 100f..1000f) { length = it }
+        }
+        Panel {
+            Chip("key", "Add keyframe (${clip.keys.size})", false) { vm.setKey { it } }
+            if (clip.keys.isNotEmpty()) Chip("clearKeys", "Remove keyframes", false) { vm.clearKeys() }
+        }
+        Column(Modifier.padding(horizontal = 12.dp)) {
+            val now = clip.keyAt((vm.playheadMs - vm.timeline.startOf(vm.timeline.clips.indexOf(clip))).coerceAtLeast(0))
+            Adjust("keyZoom", "Zoom", now.zoom, 0.5f..3f) { v -> vm.setKey { it.copy(zoom = v) } }
+            Adjust("keyX", "Across", now.x, -1f..1f) { v -> vm.setKey { it.copy(x = v) } }
+            Adjust("keyY", "Up", now.y, -1f..1f) { v -> vm.setKey { it.copy(y = v) } }
+            Adjust("keyTurn", "Turn", now.turn, -180f..180f) { v -> vm.setKey { it.copy(turn = v) } }
+        }
+    }
+}
+
+/** Text on its own timing, placed anywhere. */
+@Composable
+fun TitlePanel(vm: EditorViewModel) {
+    var typed by remember { mutableStateOf("") }
+    Column(Modifier.heightIn(max = 190.dp).testTag("titleScroll").verticalScroll(rememberScrollState())) {
+        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                typed, { typed = it }, Modifier.weight(1f).testTag("titleText"),
+                label = { Text("New text at the playhead") }, maxLines = 2,
+            )
+            TextButton({ vm.addTitle(typed); typed = "" }, Modifier.testTag("titleAdd")) { Text("Add") }
+        }
+        Panel {
+            vm.timeline.titles.forEachIndexed { i, t ->
+                Chip("title$i", t.text.take(12), vm.titleId == t.id) { vm.titleId = t.id }
+            }
+        }
+        val t = vm.title ?: return@Column
+        Panel {
+            TITLE_ANIMS.forEach { (key, label) -> Chip("anim-$key", label, t.anim == key) { vm.editTitle { it.copy(anim = key) } } }
+            Chip("titleShadow", "Shadow", t.shadow) { vm.editTitle { it.copy(shadow = !it.shadow) } }
+            Chip("titleRemove", "Delete", false) { vm.removeTitle() }
+        }
+        Column(Modifier.padding(horizontal = 12.dp)) {
+            val total = vm.timeline.durationMs.toFloat()
+            OutlinedTextField(
+                t.color, { v -> vm.editTitle { it.copy(color = v) } }, Modifier.fillMaxWidth().testTag("titleColor"),
+                label = { Text("Colour, or one per word: #FFFFFF,#FF0000") }, singleLine = true,
+            )
+            Adjust("titleStart", "Starts", t.startMs.toFloat(), 0f..total) { v -> vm.editTitle { it.copy(startMs = v.toLong()) } }
+            Adjust("titleLength", "Length", t.durationMs.toFloat(), 100f..total) { v -> vm.editTitle { it.copy(durationMs = v.toLong()) } }
+            Adjust("titleX", "Across", t.x, -1f..1f) { v -> vm.editTitle { it.copy(x = v) } }
+            Adjust("titleY", "Up", t.y, -1f..1f) { v -> vm.editTitle { it.copy(y = v) } }
+            Adjust("titleSize", "Size", t.size, 0.03f..0.3f) { v -> vm.editTitle { it.copy(size = v) } }
+            Adjust("titleOutline", "Outline", t.outline, 0f..0.15f) { v -> vm.editTitle { it.copy(outline = v) } }
+            Adjust("titleGlow", "Glow", t.glow, 0f..0.6f) { v -> vm.editTitle { it.copy(glow = v) } }
+            Adjust("titleSpacing", "Spacing", t.spacing, 0f..0.5f) { v -> vm.editTitle { it.copy(spacing = v) } }
+        }
+    }
+}
