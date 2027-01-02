@@ -76,11 +76,8 @@ private val STICKERS = listOf(
 fun LayerPreview(timeline: Timeline, playheadMs: Long, width: Dp, height: Dp) {
     val context = LocalContext.current
     timeline.layers.filter { it.visibleAt(playheadMs) }.forEach { layer ->
-        key(layer.id) {
-            if (layer.blend != "normal") {
-                BlendPreview(timeline, layer, playheadMs, width, height)
-                return@key
-            }
+        if (layer.blend != "normal") key(layer.id) { BlendPreview(timeline, layer, playheadMs, width, height) }
+        else key(layer.id) {
             val pictures = remember(layer.uri, layer.mask, layer.chroma, layer.durationMs) {
                 LayerPictures(context, layer)
             }
