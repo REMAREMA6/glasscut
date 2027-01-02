@@ -42,7 +42,7 @@ def tap(n, wait=2.5):
 
 # What to tap, in order, to reach the editor of each app. PICK means choose the test video.
 STEPS = {
-    "clearcut": [r"^New project$", r"^Blank Project$", r"^(Add media|Import media|Add video|Add clip|Add|Media|Import)$", "PICK", r"^(Add|Done|Select|Import)( \(1\))?$"],
+    "clearcut": [r"^New project$", r"^Blank Project$", r"^Add Media$", r"^Video$", "PICK", r"^(Add|Done|Select|Import)( \(1\))?$"],
     "librecuts": [r"^Get Started$", r"(New Project|New project|Create|Start Editing|Open Video|Import|^\+$|^Add$)", "PICK", r"^(Add|Done|Select|Next|Import|Create)( \(1\))?$"],
     "open-video-editor": [r"^Video$", "PICK", r"^(Add|Done|Select)$"],
 }
@@ -59,6 +59,8 @@ def unstick(nodes):
     return bool(w)
 
 def pick(nodes):
+    if name == "librecuts":
+        adb("shell", "input", "tap", "205", "2060"); time.sleep(8); return
     v = find(nodes, r"(sample\.mp4|video taken|media taken)")
     if v:
         tap(v, 5)
