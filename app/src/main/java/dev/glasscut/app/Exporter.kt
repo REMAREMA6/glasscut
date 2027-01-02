@@ -117,10 +117,15 @@ private fun render(
             if (level != 1f) audio += gain(level)
             if (clip.soundFade) audio += SoundFade(clip.durationMs, offset)
             video += clip.lookEffects()
+            if (clip.area != "none") video += Area(clip)
             if (clip.zoom) video += Zoom(clip.durationMs, offset)
             if (clip.effect in listOf("flash", "strobe")) video += Flash(clip.effect, offset)
             else if (clip.effect != "none") video += Move(clip.effect, width.toFloat() / height, offset)
-            video += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
+            video += if (timeline.background == "black") {
+                Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
+            } else {
+                Backdrop(width, height, timeline.background)
+            }
             val at = timeline.startOf(timeline.clips.indexOf(clip)) + offset
             val index = timeline.clips.indexOf(clip)
             val turns = clip.transition != "none" || (timeline.clips.getOrNull(index + 1)?.transition ?: "none") != "none"
@@ -340,7 +345,7 @@ fun saveCover(context: Context, timeline: Timeline, positionMs: Long, onDone: (R
     // Render that one moment through the same pipeline as the video.
     val still = clip.copy(
         startMs = at, endMs = at + Timeline.MIN_MS, curve = emptyList(), speed = 1f,
-        fade = false, soundFade = false, zoom = false, textFadeIn = false, transition = "none", effect = "none",
+        fade = false, soundFade = false, zoom = false, textFadeIn = false, transition = "none", effect = "none", area = "none",
     )
     export(context, timeline.copy(
         clips = listOf(still), music = null, sounds = emptyList(), fps = 0,

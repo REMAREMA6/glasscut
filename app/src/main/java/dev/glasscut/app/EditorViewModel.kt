@@ -297,6 +297,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun setBackground(key: String) = change(timeline.copy(background = key))
+
     fun toggleMainTrack() = change(timeline.copy(mainTrack = !timeline.mainTrack))
 
     var soundId by mutableStateOf<Long?>(null)

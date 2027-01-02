@@ -119,7 +119,7 @@ object Drafts {
     }
 
     private fun toJson(t: Timeline) = JSONObject()
-        .put("mainTrack", t.mainTrack).put("nextId", t.nextId).put("ratio", t.ratio).put("resolution", t.resolution)
+        .put("mainTrack", t.mainTrack).put("background", t.background).put("nextId", t.nextId).put("ratio", t.ratio).put("resolution", t.resolution)
         .put("beats", JSONArray(t.beats))
         .put("sounds", JSONArray(t.sounds.map { s ->
             JSONObject().put("id", s.id).put("uri", s.uri).put("name", s.name)
@@ -150,7 +150,8 @@ object Drafts {
                 .put("pitch", c.pitch.toDouble()).put("curve", JSONArray(c.curve.map { it.toDouble() }))
                 .put("textSize", c.textSize).put("textPlace", c.textPlace)
                 .put("textColor", c.textColor).put("textFadeIn", c.textFadeIn)
-                .put("transition", c.transition).put("effect", c.effect)
+                .put("transition", c.transition).put("effect", c.effect).put("area", c.area)
+                .put("areaX", c.areaX.toDouble()).put("areaY", c.areaY.toDouble()).put("areaSize", c.areaSize.toDouble())
         }))
 
     private fun JSONObject.float(key: String) = getDouble(key).toFloat()
@@ -189,7 +190,9 @@ object Drafts {
                 c.optJSONArray("curve")?.let { a -> List(a.length()) { a.getDouble(it).toFloat() } }.orEmpty(),
                 c.optInt("textSize", 1), c.optString("textPlace", "middle"),
                 c.optString("textColor", "white"), c.optBoolean("textFadeIn"),
-                c.optString("transition", "none"), c.optString("effect", "none"),
+                c.optString("transition", "none"), c.optString("effect", "none"), c.optString("area", "none"),
+                c.optDouble("areaX", 0.5).toFloat(), c.optDouble("areaY", 0.5).toFloat(),
+                c.optDouble("areaSize", 0.4).toFloat(),
             )
         }
         return Timeline(
@@ -199,6 +202,7 @@ object Drafts {
             readLayers(o.optJSONArray("layers")),
             readSounds(o.optJSONArray("sounds")),
             o.optBoolean("mainTrack"),
+            o.optString("background", "black"),
         )
     }
 }

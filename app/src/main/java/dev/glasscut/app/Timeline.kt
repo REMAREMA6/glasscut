@@ -37,6 +37,12 @@ data class Clip(
     val transition: String = "none",
     /** A motion or light effect over the whole clip; see [EFFECT_NAMES]. */
     val effect: String = "none",
+    /** Part of the picture that is hidden or enlarged: "mosaic", "blur" or "magnify". */
+    val area: String = "none",
+    /** Centre of that part as shares of the picture, and its height as a share of the picture's. */
+    val areaX: Float = 0.5f,
+    val areaY: Float = 0.5f,
+    val areaSize: Float = 0.4f,
 ) {
     /** Stretches of the source that each play at one speed. */
     fun segments(): List<Segment> {
@@ -126,6 +132,8 @@ data class Timeline(
     val sounds: List<Sound> = emptyList(),
     /** Main track mode: layers and sounds stay with the moment of video they were placed on. */
     val mainTrack: Boolean = false,
+    /** What fills the canvas around a picture of another shape; see [BACKGROUNDS]. */
+    val background: String = "black",
 ) {
     fun addSound(uri: String, name: String, startMs: Long, lengthMs: Long): Timeline =
         copy(sounds = sounds + Sound(nextId, uri, name, startMs, lengthMs), nextId = nextId + 1)
@@ -364,6 +372,21 @@ fun followClips(old: Timeline, next: Timeline): Timeline {
         sounds = next.sounds.mapNotNull { s -> moved(s.startMs)?.let { s.copy(startMs = it) } },
     )
 }
+
+/** Key to label, in the order offered. */
+val BACKGROUNDS = listOf(
+    "black" to "Black", "white" to "White", "grey" to "Grey", "red" to "Red", "green" to "Green",
+    "blue" to "Blue", "blur" to "Blurred",
+)
+
+fun backgroundColour(key: String): Int = when (key) {
+    "white" -> 0xFFFFFFFF
+    "grey" -> 0xFF808080
+    "red" -> 0xFFD32F2F
+    "green" -> 0xFF2E7D32
+    "blue" -> 0xFF1565C0
+    else -> 0xFF000000
+}.toInt()
 
 const val FADE_MS = 500L
 
