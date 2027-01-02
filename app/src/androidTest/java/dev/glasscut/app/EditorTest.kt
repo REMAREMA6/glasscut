@@ -1,5 +1,8 @@
 package dev.glasscut.app
 
+import androidx.test.espresso.Espresso.closeSoftKeyboard
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.semantics.SemanticsProperties
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.ClipData
@@ -1188,6 +1191,34 @@ class EditorTest {
             }
         }
         assertTrue("$name has $coloured coloured pixels, such as $where", coloured < 40)
+    }
+
+    @Test fun teleprompterRecordsAVideoWhileTheScriptScrolls() {
+        for (permission in listOf(android.Manifest.permission.CAMERA, android.Manifest.permission.RECORD_AUDIO)) {
+            instrumentation.uiAutomation.grantRuntimePermission(app.packageName, permission)
+        }
+        app.getSharedPreferences("prompter", 0).edit().clear().commit()
+        tap("teleprompter")
+        ui.waitUntil(30_000) {
+            exists("prompterRecord") &&
+                SemanticsProperties.Disabled !in ui.onNodeWithTag("prompterRecord").fetchSemanticsNode().config
+        }
+        ui.onNodeWithTag("prompterScript").performTextInput((1..60).joinToString("\n") { "Line number $it" })
+        closeSoftKeyboard()
+        ui.waitForIdle()
+        shot("tour-teleprompter")
+        ui.onNodeWithTag("prompterRecord").performClick()
+        fun scrolled() = ui.onNodeWithTag("prompterScroll").fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val end = System.currentTimeMillis() + 4000
+        ui.waitUntil(20_000) { System.currentTimeMillis() > end }
+        assertTrue("the script did not scroll: ${scrolled()}", scrolled() > 50f)
+        shot("36-teleprompter-recording")
+        ui.onNodeWithTag("prompterRecord").performClick()
+        ui.waitUntil(30_000) { vm.timeline.clips.size == 1 }
+        assertTrue("recording too short: ${vm.timeline.durationMs}", vm.timeline.durationMs > 1500)
+        ui.waitUntil(10_000) { exists("export") }
+        shot("37-teleprompter-project")
     }
 
     @Test fun everyScreenIsBlackWhiteAndGrey() {
