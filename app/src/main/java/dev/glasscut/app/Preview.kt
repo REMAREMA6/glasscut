@@ -122,10 +122,17 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
             val wholeW = picture.first / (1f - cutLeft - cutRight)
             val wholeH = picture.second / (1f - cutTop - cutBottom)
             val index = timeline.indexAt(playheadMs)
+            val motion = if (clip == null) Motion() else motionAt(clip.effect, playheadMs - timeline.startOf(index))
             val zoom = if (clip?.zoom == true) zoomAt(playheadMs - timeline.startOf(index), clip.durationMs) else 1f
             Box(Modifier.requiredSize(picture.first, picture.second).clipToBounds(), contentAlignment = Alignment.Center) {
                 Box(
-                    Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom },
+                    Modifier.fillMaxSize().graphicsLayer {
+                        scaleX = zoom * motion.scale
+                        scaleY = zoom * motion.scale
+                        translationX = motion.dx * size.width
+                        translationY = motion.dy * size.height
+                        rotationZ = motion.turn
+                    },
                     contentAlignment = Alignment.Center,
                 ) {
                     AndroidView(
@@ -145,6 +152,9 @@ fun Preview(player: ExoPlayer, timeline: Timeline, playheadMs: Long, modifier: M
                         },
                     )
                 }
+            }
+            if (motion.white > 0f) {
+                Box(Modifier.requiredSize(picture.first, picture.second).background(Color.White.copy(alpha = motion.white)))
             }
             TransitionPreview(timeline, playheadMs, canvas.first, canvas.second)
             LayerPreview(timeline, playheadMs, canvas.first, canvas.second)

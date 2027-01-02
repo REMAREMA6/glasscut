@@ -39,6 +39,7 @@ fun Toolbar(vm: EditorViewModel, open: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().glass(12).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
         Tool("filter", "Filter", Icons.Filled.FilterVintage) { open("filter") }
         Tool("trim", "Trim", Icons.Filled.Code) { open("trim") }
+        Tool("fx", "FX", Icons.Filled.AutoAwesome) { open("fx") }
         Tool("split", "Split", Icons.Filled.ContentCut, vm::split)
         Tool("delete", "Delete", Icons.Filled.Delete, vm::delete)
         Divider()
@@ -79,7 +80,7 @@ private fun Tool(tag: String, label: String, icon: ImageVector, onClick: () -> U
 private val TITLES = mapOf(
     "filter" to "Filter", "trim" to "Trim", "speed" to "Speed", "volume" to "Volume", "fade" to "Fade",
     "crop" to "Crop", "voice" to "Voice Effect", "text" to "Text", "music" to "Audio", "layers" to "Insert",
-    "canvas" to "Video Settings", "transition" to "Transition", "export" to "Export", "project" to "Project",
+    "canvas" to "Video Settings", "fx" to "FX", "transition" to "Transition", "export" to "Export", "project" to "Project",
 )
 
 /** VN's pull-up panel: a title, a tick to close, and the controls. */
@@ -103,9 +104,11 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                     Chip("ratio$r", if (r == "original") "Original" else r, vm.timeline.ratio == r) { vm.setRatio(r) }
                 }
             }
-            "project" -> Panel {
-                Chip("package", "Save project file", false) { vm.packageProject(); close() }
-                Chip("saveTemplate", "Create template", false) { vm.saveTemplate(); close() }
+            "project" -> ProjectPanel(vm, close)
+            "fx" -> Panel {
+                EFFECT_NAMES.forEach { (key, label) ->
+                    Chip("fx-$key", label, vm.selected?.effect == key) { vm.edit { it.copy(effect = key) } }
+                }
             }
             "export" -> {
                 Panel {
@@ -224,6 +227,28 @@ fun Sheet(vm: EditorViewModel, name: String, modifier: Modifier, musicPicker: ()
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProjectPanel(vm: EditorViewModel, close: () -> Unit) {
+    var password by remember { mutableStateOf("") }
+    var days by remember { mutableStateOf(0) }
+    val focus = LocalFocusManager.current
+    OutlinedTextField(
+        password, { password = it },
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("filePassword"),
+        label = { Text("Password for the project file (optional)") }, singleLine = true,
+    )
+    Panel {
+        listOf(0 to "Never expires", 1 to "1 day", 7 to "7 days", 30 to "30 days").forEach { (n, label) ->
+            Chip("expiry$n", label, days == n) { days = n }
+        }
+    }
+    Panel {
+        Chip("package", "Save project file", false) { focus.clearFocus(); vm.packageProject(password, days); close() }
+        Chip("saveTemplate", "Create template", false) { vm.saveTemplate(); close() }
+        Chip("mainTrack", "Main track mode", vm.timeline.mainTrack) { vm.toggleMainTrack() }
     }
 }
 

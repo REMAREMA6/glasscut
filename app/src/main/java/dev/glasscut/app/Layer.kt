@@ -58,18 +58,46 @@ data class Layer(
     private fun Key.pose() = Pose(x, y, scale)
 }
 
-/** Makes pixels of the key colour ("green" or "blue") see-through. */
+/**
+ * Makes pixels of the key colour see-through. [key] is "green", "blue", or "hue:H:T" for any colour:
+ * H in degrees around the colour wheel, T how far either side of it still counts.
+ */
 fun removeColour(pixels: IntArray, key: String) {
     if (key == "none") return
+    val any = if (key.startsWith("hue:")) key.split(":").drop(1).map { it.toFloat() } else null
     for (i in pixels.indices) {
         val p = pixels[i]
         val r = p shr 16 and 0xFF
         val g = p shr 8 and 0xFF
         val b = p and 0xFF
-        val hit = if (key == "green") g > 90 && g > r * 13 / 10 && g > b * 13 / 10
-        else b > 90 && b > r * 13 / 10 && b > g * 13 / 10
+        val hit = when {
+            any != null -> {
+                val most = maxOf(r, g, b)
+                val spread = most - minOf(r, g, b)
+                // Greys, near-greys and near-black have no colour to speak of.
+                if (most < 50 || spread * 10 < most * 3) false else {
+                    val hue = hueOf(r, g, b)
+                    val apart = kotlin.math.abs(hue - any[0]) % 360f
+                    minOf(apart, 360f - apart) <= any[1]
+                }
+            }
+            key == "green" -> g > 90 && g > r * 13 / 10 && g > b * 13 / 10
+            else -> b > 90 && b > r * 13 / 10 && b > g * 13 / 10
+        }
         if (hit) pixels[i] = 0
     }
+}
+
+fun hueOf(r: Int, g: Int, b: Int): Float {
+    val most = maxOf(r, g, b)
+    val spread = (most - minOf(r, g, b)).toFloat()
+    if (spread == 0f) return 0f
+    val sixth = when (most) {
+        r -> ((g - b) / spread + 6f) % 6f
+        g -> (b - r) / spread + 2f
+        else -> (r - g) / spread + 4f
+    }
+    return sixth * 60f
 }
 
 /** Cuts a picture to a circle (ellipse) or to rounded corners. */

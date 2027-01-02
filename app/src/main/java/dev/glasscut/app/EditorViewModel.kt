@@ -194,7 +194,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     var drafts by mutableStateOf(Drafts.list(app)); private set
 
     private fun change(next: Timeline) {
-        history = history.apply(next)
+        val old = timeline
+        // Only when the video itself was cut or moved: placing a layer must stay where it was put.
+        val follows = next.mainTrack && next.clips != old.clips && next.layers == old.layers && next.sounds == old.sounds
+        history = history.apply(if (follows) followClips(old, next) else next)
         settle()
         save()
     }
@@ -293,6 +296,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             uris.drop(1).forEach(::addLayerFile)
         }
     }
+
+    fun toggleMainTrack() = change(timeline.copy(mainTrack = !timeline.mainTrack))
 
     var soundId by mutableStateOf<Long?>(null)
 
@@ -418,7 +423,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Puts the project and its media in one file in Downloads, to carry to another phone. */
-    fun packageProject() {
+    fun packageProject(password: String = "", expiryDays: Int = 0) {
         if (timeline.clips.isEmpty() || busy) return
         if (Build.VERSION.SDK_INT < 29) {
             message = "Project files need Android 10 or newer"
@@ -433,7 +438,10 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 put(MediaStore.Downloads.MIME_TYPE, "application/zip")
             }
             val uri = requireNotNull(app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values))
-            app.contentResolver.openOutputStream(uri).use { Drafts.pack(app, current, requireNotNull(it)) }
+            val expires = if (expiryDays > 0) System.currentTimeMillis() + expiryDays * 86_400_000L else 0L
+            app.contentResolver.openOutputStream(uri).use {
+                Drafts.pack(app, current, requireNotNull(it), password, expires)
+            }
             uri
         }) { result ->
             lastPackage = result.getOrNull()
@@ -441,15 +449,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun importProject(uri: Uri) {
+    /** The project file waiting for its password, if any. */
+    var locked by mutableStateOf<Uri?>(null)
+
+    fun importProject(uri: Uri, password: String = "") {
         if (busy) return
         busy = true
         val app = getApplication<Application>()
         background({
-            app.contentResolver.openInputStream(uri).use { Drafts.unpack(app, requireNotNull(it)) }
+            app.contentResolver.openInputStream(uri).use { Drafts.unpack(app, requireNotNull(it), password) }
         }) { result ->
             val draft = result.getOrNull()
-            if (draft == null) message = "Could not open that project" else openDraft(draft)
+            if (draft != null) {
+                locked = null
+                openDraft(draft)
+            } else when (result.exceptionOrNull()) {
+                is NeedsPassword -> {
+                    locked = uri
+                    message = if (password.isEmpty()) null else "Wrong password"
+                }
+                is Expired -> { locked = null; message = "This project file has expired" }
+                else -> message = "Could not open that project"
+            }
         }
     }
 

@@ -74,6 +74,34 @@ class Zoom(private val durationMs: Long, private val offsetMs: Long = 0) : Matri
     }
 }
 
+/** The moving effects. [aspect] is width over height, so turning does not squash the picture. */
+class Move(private val effect: String, private val aspect: Float, private val offsetMs: Long = 0) : MatrixTransformation {
+    private var firstUs = Long.MAX_VALUE
+
+    override fun getMatrix(presentationTimeUs: Long): Matrix {
+        firstUs = minOf(firstUs, presentationTimeUs)
+        val m = motionAt(effect, offsetMs + (presentationTimeUs - firstUs) / 1000)
+        return Matrix().apply {
+            setScale(m.scale * aspect, m.scale)
+            postRotate(-m.turn)
+            postScale(1f / aspect, 1f)
+            postTranslate(2f * m.dx, -2f * m.dy)
+        }
+    }
+}
+
+/** The light effects: washes the picture towards white. */
+class Flash(private val effect: String, private val offsetMs: Long = 0) : RgbMatrix {
+    private var firstUs = Long.MAX_VALUE
+
+    override fun getMatrix(presentationTimeUs: Long, useHdr: Boolean): FloatArray {
+        firstUs = minOf(firstUs, presentationTimeUs)
+        val white = motionAt(effect, offsetMs + (presentationTimeUs - firstUs) / 1000).white
+        val keep = 1f - white
+        return floatArrayOf(keep, 0f, 0f, 0f, 0f, keep, 0f, 0f, 0f, 0f, keep, 0f, white, white, white, 1f)
+    }
+}
+
 /** Fades the sound of one clip in and out. Use a new instance for every clip. */
 class SoundFade(private val durationMs: Long, private val offsetMs: Long = 0) : BaseAudioProcessor() {
     private var frames = 0L

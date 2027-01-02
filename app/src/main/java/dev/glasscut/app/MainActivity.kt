@@ -136,6 +136,16 @@ private fun Home(
             }
         }
         vm.message?.let { Text(it) }
+        vm.locked?.let { file ->
+            var password by remember(file) { mutableStateOf("") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    password, { password = it }, Modifier.weight(1f).testTag("unlockPassword"),
+                    label = { Text("Project password") }, singleLine = true,
+                )
+                TextButton({ vm.importProject(file, password) }, Modifier.testTag("unlock")) { Text("Open") }
+            }
+        }
         vm.drafts.forEachIndexed { i, draft ->
             Row(
                 Modifier.fillMaxWidth().glass(12).clickable { vm.openDraft(draft) }.padding(8.dp).testTag("draft$i"),

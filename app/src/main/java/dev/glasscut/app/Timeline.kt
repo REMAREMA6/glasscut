@@ -35,6 +35,8 @@ data class Clip(
     val textFadeIn: Boolean = false,
     /** How this clip takes over from the one before it; see [TRANSITIONS]. */
     val transition: String = "none",
+    /** A motion or light effect over the whole clip; see [EFFECT_NAMES]. */
+    val effect: String = "none",
 ) {
     /** Stretches of the source that each play at one speed. */
     fun segments(): List<Segment> {
@@ -122,6 +124,8 @@ data class Timeline(
     val layers: List<Layer> = emptyList(),
     /** Played over the video and music. */
     val sounds: List<Sound> = emptyList(),
+    /** Main track mode: layers and sounds stay with the moment of video they were placed on. */
+    val mainTrack: Boolean = false,
 ) {
     fun addSound(uri: String, name: String, startMs: Long, lengthMs: Long): Timeline =
         copy(sounds = sounds + Sound(nextId, uri, name, startMs, lengthMs), nextId = nextId + 1)
@@ -305,6 +309,60 @@ fun fillTemplate(template: Timeline, sources: List<Pair<String, Long>>): Timelin
         clip.copy(uri = uri, sourceDurationMs = total, startMs = from, endMs = from + length)
     }
     return template.copy(clips = clips)
+}
+
+/** Key to label, in the order offered. */
+val EFFECT_NAMES = listOf(
+    "none" to "None", "shake" to "Shake", "pulse" to "Pulse", "swing" to "Swing", "spin" to "Spin in",
+    "flash" to "Flash", "strobe" to "Strobe",
+)
+
+/**
+ * Where an effect puts the picture: shift as shares of its width and height (right and down),
+ * size, clockwise turn in degrees, and how far it is washed towards white.
+ */
+data class Motion(
+    val dx: Float = 0f,
+    val dy: Float = 0f,
+    val scale: Float = 1f,
+    val turn: Float = 0f,
+    val white: Float = 0f,
+)
+
+fun motionAt(effect: String, localMs: Long): Motion {
+    val s = localMs / 1000f
+    fun wave(perSecond: Float) = kotlin.math.sin(2 * Math.PI.toFloat() * perSecond * s)
+    return when (effect) {
+        // Slightly larger, so the edges never show.
+        "shake" -> Motion(dx = 0.03f * wave(9f), dy = 0.02f * wave(13f), scale = 1.08f)
+        "pulse" -> Motion(scale = 1f + 0.08f * kotlin.math.abs(wave(1f)))
+        "swing" -> Motion(turn = 5f * wave(0.8f), scale = 1.18f)
+        "spin" -> (localMs / 600f).coerceIn(0f, 1f).let { Motion(turn = -360f * (1f - it), scale = 0.2f + 0.8f * it) }
+        "flash" -> Motion(white = (1f - localMs / 400f).coerceIn(0f, 1f))
+        "strobe" -> Motion(white = if (localMs % 250 < 80) 0.85f else 0f)
+        else -> Motion()
+    }
+}
+
+/**
+ * Moves the layers and sounds of [next] so each stays on the moment of video it sat on in [old].
+ * Those whose moment was cut away are removed.
+ */
+fun followClips(old: Timeline, next: Timeline): Timeline {
+    fun moved(at: Long): Long? {
+        val i = old.indexAt(at)
+        if (i < 0) return at
+        val clip = old.clips[i]
+        val source = clip.sourceAt(at - old.startOf(i))
+        fun holds(c: Clip) = c.uri == clip.uri && source >= c.startMs && source <= c.endMs
+        val j = next.clips.indexOfFirst { it.id == clip.id && holds(it) }
+            .takeIf { it >= 0 } ?: next.clips.indexOfFirst(::holds)
+        return if (j < 0) null else next.startOf(j) + next.clips[j].localAt(source)
+    }
+    return next.copy(
+        layers = next.layers.mapNotNull { l -> moved(l.startMs)?.let { l.copy(startMs = it) } },
+        sounds = next.sounds.mapNotNull { s -> moved(s.startMs)?.let { s.copy(startMs = it) } },
+    )
 }
 
 const val FADE_MS = 500L
